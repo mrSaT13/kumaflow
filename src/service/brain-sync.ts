@@ -41,11 +41,35 @@ export type BrainAction =
   | 'abandon'
   | 'like'
   | 'dislike'
+  | 'favorite'
+  | 'ban'
 
 export interface BrainEvent {
   track_id: string
   action: BrainAction
   position_sec: number
+
+  // Additive recommendation telemetry. Older senders can omit every field.
+  event_id?: string
+  play_id?: string
+  session_id?: string
+  radio_session_id?: string
+  batch_id?: string
+  sequence?: number
+  listened_seconds?: number
+  end_position_sec?: number
+  track_duration_sec?: number
+  reason?: string
+  change_reason?: string
+  event_source?: string
+  context?: string
+  context_item?: string
+  event_from?: string
+  id_for_from?: string
+  rendered_position?: number
+  settings_snapshot?: Record<string, unknown>
+  rebuild_reason?: string
+  timestamp?: string
 }
 
 function brainUserId(): string | null {

@@ -7,8 +7,11 @@ import { immer } from 'zustand/middleware/immer'
 import { shallow } from 'zustand/shallow'
 import { createWithEqualityFn } from 'zustand/traditional'
 import { behaviorTracker } from '@/service/behavior-tracker'
-import { queueBrainEvent } from '@/service/brain-events'
+import { noteBrainPlaybackEnd, noteBrainPlaybackSample, queueBrainEvent } from '@/service/brain-events'
+import { endBrainRadioSession, getRadioSessionId } from '@/service/brain-wave-session'
 import { wavePublish } from '@/service/brain-wave'
+import { readLocalWaveSettings } from '@/service/wave-settings-local'
+import { isWavePlaylistName } from '@/service/wave-identity'
 import { cacheService } from '@/service/cache-service'
 import {
   trackEvent,
@@ -38,6 +41,19 @@ const miniStores = {
  * ломал бы равенство. Контракт селектора — «всегда ISong», см. ниже.
  */
 const EMPTY_SONG = {} as ISong
+
+function getBrainContextFields(currentPlaylistName?: string | null, renderedPosition?: number) {
+  const isWave = isWavePlaylistName(currentPlaylistName)
+  const settingsSnapshot = readLocalWaveSettings()
+  return {
+    rendered_position: renderedPosition,
+    context: currentPlaylistName ?? undefined,
+    event_from: isWave ? 'my-wave' : 'player',
+    settings_snapshot: Object.keys(settingsSnapshot).length
+      ? ({ ...settingsSnapshot } as Record<string, unknown>)
+      : undefined,
+  }
+}
 
 const blurSettings = {
   min: 20,
@@ -200,6 +216,10 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
               playlistName?: string,
             ) => {
               const { currentList, currentSongIndex } = get().songlist
+
+              if (getRadioSessionId() && playlistName && !isWavePlaylistName(playlistName)) {
+                endBrainRadioSession()
+              }
 
               const listsAreEqual = areSongListsEqual(currentList, songlist)
               const songHasChanged = currentSongIndex !== index
@@ -622,16 +642,39 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
 
                 // === BRAIN 1.6.2: любой ручной next = skip с position_sec ===
                 // (вне 50-95% гарда: скип на 20% мозгу тоже важен)
+                const currentTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
+                const trackDuration = Number.isFinite(audio.duration) && audio.duration > 0
+                  ? audio.duration
+                  : currentSong.duration || undefined
+                const renderedPosition = get().songlist.currentSongIndex
+                const brainContext = getBrainContextFields(get().songlist.currentPlaylistName, renderedPosition)
+                noteBrainPlaybackSample({
+                  trackId: currentSong.id,
+                  currentTime,
+                  duration: trackDuration,
+                  paused: false,
+                  seeking: false,
+                })
                 queueBrainEvent({
                   track_id: currentSong.id,
                   action: 'skip',
-                  position_sec: Math.floor(audio.currentTime),
+                  position_sec: Math.floor(currentTime),
+                  end_position_sec: currentTime,
+                  track_duration_sec: trackDuration,
+                  reason: getRadioSessionId() ? 'skip' : 'manual_next',
+                  change_reason: 'skip',
+                  ...brainContext,
                 })
-                if (audio.currentTime < 30) {
+                if (currentTime < 30) {
                   queueBrainEvent({
                     track_id: currentSong.id,
                     action: 'abandon',
-                    position_sec: Math.floor(audio.currentTime),
+                    position_sec: Math.floor(currentTime),
+                    end_position_sec: currentTime,
+                    track_duration_sec: trackDuration,
+                    reason: 'early_exit',
+                    change_reason: 'abandon',
+                    ...brainContext,
                   })
                   // Потрековый счётчик abandon для мозга (dynamic import —
                   // ml.store тянет player.store, статик даст цикл)
@@ -665,6 +708,7 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
               }
             },
             clearPlayerState: () => {
+              endBrainRadioSession()
               set((state) => {
                 state.songlist.originalList = []
                 state.songlist.shuffledList = []
@@ -1113,10 +1157,32 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                 })
 
                 // === BRAIN 1.6.2: complete + живая очередь ===
+                const audio = get().playerState.audioPlayerRef
+                const audioDuration = audio && Number.isFinite(audio.duration) && audio.duration > 0
+                  ? audio.duration
+                  : currentSong.duration || 0
+                const currentTime = audio && Number.isFinite(audio.currentTime)
+                  ? audio.currentTime
+                  : audioDuration
+                noteBrainPlaybackEnd({
+                  trackId: currentSong.id,
+                  currentTime,
+                  duration: audioDuration,
+                  paused: true,
+                  seeking: false,
+                })
                 queueBrainEvent({
                   track_id: currentSong.id,
                   action: 'complete',
-                  position_sec: Math.floor(currentSong.duration || 0),
+                  position_sec: Math.floor(currentSong.duration || audioDuration || 0),
+                  end_position_sec: currentTime || audioDuration,
+                  track_duration_sec: audioDuration || undefined,
+                  reason: getRadioSessionId() ? 'trackFinished' : 'complete',
+                  change_reason: 'complete',
+                  ...getBrainContextFields(
+                    get().songlist.currentPlaylistName,
+                    get().songlist.currentSongIndex,
+                  ),
                 })
                 try {
                   const q = get().songlist.currentList ?? []

@@ -6,7 +6,11 @@
 import { isBrainActive, useBrainStore } from '@/store/brain.store'
 import { ensureBrainReady, requestBrainReady } from './brain-bootstrap'
 import { brainDelete, brainGet, brainPost, brainRaw } from './brain-client'
+import { getBrainSessionId, makeBrainId } from './brain-events'
+import { filterRadioSessionEvents, getRadioSessionContext, nextBrainBatch, registerRadioSessionTracks } from './brain-wave-session'
 import type { BrainEvent, BrainRating } from './brain-sync'
+import { readWaveSeed } from './wave-identity'
+import { readLocalWaveSettings } from './wave-settings-local'
 
 export interface WaveSettings {
   activity?: string
@@ -22,6 +26,10 @@ export interface WaveTrack {
   score: number
   reason?: string
   external_id?: string
+  rendered_position?: number
+  renderedPosition?: number
+  rendered?: number
+  rank?: number
 }
 
 let lastPublishAt = 0
@@ -281,19 +289,59 @@ export async function waveContinue(opts: {
   excludeIds?: string[]
   recentEvents?: BrainEvent[]
   ratingsDelta?: BrainRating[]
+  sessionId?: string
+  session_id?: string
+  radioSessionId?: string
+  radio_session_id?: string
+  batchId?: string
+  batch_id?: string
+  sequence?: number
+  eventId?: string
+  event_id?: string
+  playId?: string
+  play_id?: string
+  renderedPosition?: number
+  rendered_position?: number
+  rebuildReason?: string
+  rebuild_reason?: string
+  changeReason?: string
+  change_reason?: string
+  idForFrom?: string
+  id_for_from?: string
 }): Promise<{
   tracks: WaveTrack[]
   seeds?: string[]
-  profile_version?: number
+  /** Мозг отдаёт метку времени (ISO), а не число — см. wave.py:4494. */
+  profile_version?: string
 } | null> {
   const st = useBrainStore.getState()
   if (!isBrainActive()) return null
   const uid = st.userId ?? (await ensureBrainReady())
   if (!uid) return null
+
+  const radio = getRadioSessionContext()
+  const radioSessionId = opts.radioSessionId ?? opts.radio_session_id ?? radio.radio_session_id
+  const requestedBatchId = opts.batchId ?? opts.batch_id
+  let batchId = requestedBatchId
+  let sequence = opts.sequence
+  if (radioSessionId && !batchId) {
+    const batch = nextBrainBatch()
+    batchId = batch.batch_id
+    sequence = sequence ?? batch.sequence
+  }
+  batchId = batchId ?? makeBrainId()
+
+  const recentEvents = filterRadioSessionEvents(opts.recentEvents ?? [], radioSessionId)
+  const batchContext = {
+    radio_session_id: radioSessionId,
+    batch_id: batchId,
+    sequence,
+  }
+
   const res = await brainPost<{
     tracks: WaveTrack[]
     seeds?: string[]
-    profile_version?: number
+    profile_version?: string
     applied?: unknown
   }>(`/api/wave/continue`, {
     user_id: uid,
@@ -305,19 +353,29 @@ export async function waveContinue(opts: {
     // device обязателен: без него мозг не может пометить слот как «играет
     // волна», и принимающее устройство не отличит волну от плейлиста.
     device: brainDeviceId(),
-    recent_events: (opts.recentEvents ?? []).map((e) => ({
-      track_id: e.track_id,
-      action: e.action,
-      position_sec: e.position_sec,
-    })),
+    // Preserve additive recommendation telemetry; old events only contain the base fields.
+    recent_events: recentEvents,
     ratings_delta: opts.ratingsDelta ?? [],
+    session_id: opts.sessionId ?? opts.session_id ?? getBrainSessionId(),
+    radio_session_id: radioSessionId,
+    batch_id: batchId,
+    sequence,
+    event_id: opts.eventId ?? opts.event_id ?? makeBrainId(),
+    play_id: opts.playId ?? opts.play_id ?? makeBrainId(),
+    rendered_position: opts.renderedPosition ?? opts.rendered_position,
+    rebuild_reason: opts.rebuildReason ?? opts.rebuild_reason,
+    change_reason: opts.changeReason ?? opts.change_reason,
+    id_for_from: opts.idForFrom ?? opts.id_for_from,
     profile_version: st.profileVersion ?? undefined,
   })
   if (!res) return null
-  if (typeof res.profile_version === 'number')
+
+  const tracks = res.tracks ?? []
+  registerRadioSessionTracks(batchContext, tracks)
+  if (typeof res.profile_version === 'string' && res.profile_version)
     st.setProfileVersion(res.profile_version)
   return {
-    tracks: res.tracks ?? [],
+    tracks,
     seeds: res.seeds,
     profile_version: res.profile_version,
   }

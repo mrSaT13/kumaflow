@@ -203,10 +203,27 @@ export const useMLStore = createWithEqualityFn<MLStore>()(
                 // 👎 в мозг. Лайк шлёт starCurrentSong, дизлайк приходит
                 // только сюда — ветви не пересекаются, дублей не будет.
                 // Сервер (taste.py) закроет им «показ» в метриках рекомендаций.
+                const player = usePlayerStore.getState()
+                const audio = player.playerState.audioPlayerRef
+                const currentTime = audio && Number.isFinite(audio.currentTime)
+                  ? audio.currentTime
+                  : player.playerProgress.progress || 0
+                const renderedPosition = player.songlist.currentList.findIndex(s => s.id === songId)
+                const dislikedSong = player.songlist.currentList.find(s => s.id === songId)
+                const trackDuration = audio && Number.isFinite(audio.duration) && audio.duration > 0
+                  ? audio.duration
+                  : dislikedSong?.duration || undefined
                 queueBrainEvent({
                   track_id: songId,
                   action: 'dislike',
-                  position_sec: Math.floor(usePlayerStore.getState().playerProgress.progress || 0),
+                  position_sec: Math.floor(currentTime),
+                  end_position_sec: currentTime,
+                  track_duration_sec: trackDuration,
+                  reason: 'dislike',
+                  change_reason: 'dislike',
+                  rendered_position: renderedPosition >= 0 ? renderedPosition : undefined,
+                  context: player.songlist.currentPlaylistName ?? undefined,
+                  event_from: 'player',
                 })
 
                 trackScorer.applyTrackAdjustment(songId, -0.2)

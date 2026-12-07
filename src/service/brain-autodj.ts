@@ -75,6 +75,8 @@ export async function tryBrainAutoDJ(opts: {
       excludeIds: [...missingCache],
       // Поведенческий контекст: мозг учтёт свежие скипы/завершения при докрутке
       recentEvents: getRecentBrainEvents(),
+      rebuildReason: 'auto_refill',
+      changeReason: 'auto_refill',
     })
     if (!res || res.tracks.length === 0) return skipped('no-tracks')
     const songs: ISong[] = []

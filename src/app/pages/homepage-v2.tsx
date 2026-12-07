@@ -46,6 +46,7 @@ import {
 } from '@/app/hooks/use-brain-handoff'
 import { getRecentBrainEvents } from '@/service/brain-events'
 import { mapWaveSettings, waveContinue } from '@/service/brain-wave'
+import { endBrainRadioSession, startBrainRadioSession } from '@/service/brain-wave-session'
 import { readLocalWaveSettings } from '@/service/wave-settings-local'
 import { generateMyWavePlaylist } from '@/service/ml-wave-service'
 import { myWaveDiscoveryTracker } from '@/service/mywave-discoveries'
@@ -1100,8 +1101,12 @@ export default function NewHomepage() {
       // запущена обычная волна с пилюлями. Сброс идёт и на сервер.
       clearWaveSeedPlaylist()
       setWaveSeedHint(null)
+      // P2a: новая волна = новая radio-session. Старая сессия завершается
+      // автоматически, все события и выдачи этой волны получат один id.
+      const tryBrain = getWaveSource() === 'brain' && isBrainActive()
+      startBrainRadioSession(tryBrain ? 'brain' : 'local')
       // Источник как в мобайле: Brain (если выбран и подключен) → иначе локальный ML
-      if (getWaveSource() === 'brain' && isBrainActive()) {
+      if (tryBrain) {
         try {
           const settingsRaw = readLocalWaveSettings()
           const res = await waveContinue({
@@ -1110,6 +1115,8 @@ export default function NewHomepage() {
             settings: mapWaveSettings(settingsRaw),
             excludeIds: [],
             recentEvents: getRecentBrainEvents(),
+            rebuildReason: 'radio_start',
+            changeReason: 'radioStarted',
           })
           if (res && res.tracks.length > 0) {
             const loaded = await Promise.all(
@@ -1143,6 +1150,8 @@ export default function NewHomepage() {
       }
 
       const likedSongIds = profile.likedSongs || []
+      // A failed or empty Brain attempt is replaced by a separate local session.
+      if (tryBrain) startBrainRadioSession('local')
       const playlist = await generateMyWavePlaylist(
         likedSongIds,
         ratings,
@@ -1160,10 +1169,13 @@ export default function NewHomepage() {
         // Имя нужно и здесь — см. комментарий в ветке Brain выше.
         setSongList(playlist.songs, 0, false, undefined, 'Моя волна')
         toast.success('Моя волна запущена!', { type: 'success' })
+      } else {
+        endBrainRadioSession()
       }
     } catch (error) {
       console.error('Ошибка генерации "Моя волна":', error)
       toast.error('Ошибка генерации плейлиста')
+      endBrainRadioSession()
     } finally {
       setIsGenerating(null)
     }
@@ -1202,6 +1214,8 @@ export default function NewHomepage() {
         count: 5,
         settings: mapWaveSettings(settingsRaw),
         recentEvents: getRecentBrainEvents(),
+        rebuildReason: 'morph',
+        changeReason: 'morph',
       })
       if (!res || res.tracks.length === 0) {
         // Мозг не дал — не ломаем играющее. Хвост подчистит авто-докладка.

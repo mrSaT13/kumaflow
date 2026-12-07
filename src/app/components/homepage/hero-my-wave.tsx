@@ -7,6 +7,7 @@ import { Pause, Play, RefreshCw, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'react-toastify'
 import { generateMyWavePlaylist } from '@/service/ml-wave-service'
+import { endBrainRadioSession, startBrainRadioSession } from '@/service/brain-wave-session'
 import { clearWaveSeedPlaylist } from '@/service/wave-seed'
 import { readLocalWaveSettings } from '@/service/wave-settings-local'
 import { useML } from '@/store/ml.store'
@@ -52,6 +53,8 @@ export default function HeroMyWave() {
     }
     if (isGenerating) return
 
+    // P2a: только при генерации новой волны; продолжение текущей сессии не меняет.
+    startBrainRadioSession('local')
     setIsGenerating(true)
 
     try {
@@ -88,12 +91,13 @@ export default function HeroMyWave() {
           hint,
           'local',
         )
-        setSongList(playlist.songs, 0, false)
+        setSongList(playlist.songs, 0, false, undefined, 'Моя волна')
 
         toast.success('Моя Волна: плейлист готов!', {
           autoClose: 2000,
         })
       } else {
+        endBrainRadioSession()
         toast.error('Не удалось сгенерировать плейлист', {
           autoClose: 3000,
         })
@@ -103,6 +107,7 @@ export default function HeroMyWave() {
       toast.error('Ошибка генерации плейлиста', {
         autoClose: 3000,
       })
+      endBrainRadioSession()
     } finally {
       setIsGenerating(false)
     }

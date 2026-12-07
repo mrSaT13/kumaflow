@@ -5,6 +5,7 @@
  */
 
 import { reportBrainEvents, type BrainEvent } from './brain-sync'
+import { filterRadioSessionEvents, getRadioSessionContext, getRadioSessionId } from './brain-wave-session'
 import { isBrainActive } from '@/store/brain.store'
 
 const buffer: BrainEvent[] = []
@@ -17,14 +18,177 @@ let lastSeekPos = 0
 const RECENT_KEEP = 20
 const recentRing: BrainEvent[] = []
 
-export function getRecentBrainEvents(): BrainEvent[] {
-  return recentRing.slice()
+// Additive recommendation telemetry. The tracker counts content actually
+// progressing, excluding seeks; old callers can still send only base fields.
+const sessionId = makeId()
+let activeTrackId: string | null = null
+let playId: string | null = null
+let listenedSeconds = 0
+let lastContentTime: number | null = null
+let lastPositionSec: number | null = null
+let trackDurationSec: number | null = null
+
+function makeId(): string {
+  return globalThis.crypto?.randomUUID?.() ??
+    `pc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+}
+
+export function makeBrainId(): string { return makeId() }
+export function getBrainSessionId(): string { return sessionId }
+
+function finite(value: number | undefined | null): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function nonNegative(value: number | undefined | null): number | null {
+  const n = finite(value)
+  return n === null ? null : Math.max(0, n)
+}
+
+function rounded(value: number): number {
+  return Math.round(value * 1000) / 1000
+}
+
+function startNewPlay(trackId: string, currentTime: number) {
+  activeTrackId = trackId
+  playId = makeId()
+  listenedSeconds = 0
+  lastContentTime = currentTime
+  lastPositionSec = currentTime
+  trackDurationSec = null
+}
+
+function readDuration(duration: number | undefined): number | null {
+  const d = nonNegative(duration)
+  return d !== null && d > 0 ? d : null
+}
+
+function readPosition(position: number | undefined): number {
+  return nonNegative(position) ?? 0
+}
+
+export interface BrainPlaybackSample {
+  trackId: string
+  currentTime?: number
+  duration?: number
+  paused?: boolean
+  seeking?: boolean
+}
+
+function updateDuration(sample: BrainPlaybackSample) {
+  const duration = readDuration(sample.duration)
+  if (duration !== null) trackDurationSec = duration
+}
+
+function updatePosition(sample: BrainPlaybackSample) {
+  lastPositionSec = readPosition(sample.currentTime)
+  updateDuration(sample)
+}
+
+export function noteBrainPlaybackPlay(sample: BrainPlaybackSample): boolean {
+  const currentTime = readPosition(sample.currentTime)
+  const startedNewTrack = activeTrackId !== sample.trackId
+  if (startedNewTrack) startNewPlay(sample.trackId, currentTime)
+  lastContentTime = currentTime
+  lastPositionSec = currentTime
+  updateDuration(sample)
+  return startedNewTrack
+}
+
+export function noteBrainPlaybackSample(sample: BrainPlaybackSample) {
+  const currentTime = readPosition(sample.currentTime)
+  if (activeTrackId !== sample.trackId) startNewPlay(sample.trackId, currentTime)
+
+  const previousTime = lastContentTime
+  if (!sample.paused && !sample.seeking && previousTime !== null) {
+    const delta = currentTime - previousTime
+    // Ignore seeks, backwards jumps, and large discontinuities. `seeked`
+    // separately resets the baseline without counting skipped content.
+    if (delta > 0 && delta < 5) listenedSeconds += delta
+  }
+  lastContentTime = currentTime
+  lastPositionSec = currentTime
+  updateDuration(sample)
+}
+
+export function noteBrainPlaybackEnd(sample: BrainPlaybackSample) {
+  const currentTime = readPosition(sample.currentTime)
+  if (activeTrackId !== sample.trackId) startNewPlay(sample.trackId, currentTime)
+
+  const previousTime = lastContentTime
+  if (!sample.seeking && previousTime !== null) {
+    const delta = currentTime - previousTime
+    if (delta > 0) listenedSeconds += delta
+  }
+  lastContentTime = currentTime
+  lastPositionSec = currentTime
+  updateDuration(sample)
+}
+
+export function noteBrainPlaybackPause(sample: BrainPlaybackSample) {
+  if (activeTrackId !== sample.trackId) startNewPlay(sample.trackId, readPosition(sample.currentTime))
+  updatePosition(sample)
+  lastContentTime = readPosition(sample.currentTime)
+}
+
+export function noteBrainPlaybackSeek(sample: BrainPlaybackSample) {
+  if (activeTrackId !== sample.trackId) startNewPlay(sample.trackId, readPosition(sample.currentTime))
+  updatePosition(sample)
+  lastContentTime = readPosition(sample.currentTime)
+}
+
+export type BrainPlaybackTelemetry = Partial<Pick<
+  BrainEvent,
+  'play_id' | 'listened_seconds' | 'end_position_sec' | 'track_duration_sec'
+>>
+
+export function getBrainPlaybackTelemetry(trackId: string): BrainPlaybackTelemetry {
+  if (activeTrackId !== trackId) return {}
+  return {
+    play_id: playId ?? undefined,
+    listened_seconds: rounded(Math.max(0, listenedSeconds)),
+    end_position_sec: lastPositionSec ?? undefined,
+    track_duration_sec: trackDurationSec ?? undefined,
+  }
+}
+
+export function getRecentBrainEvents(radioSessionId?: string | null): BrainEvent[] {
+  const scopeId = radioSessionId === undefined ? getRadioSessionId() : radioSessionId
+  return filterRadioSessionEvents(recentRing.slice(), scopeId)
 }
 
 export function queueBrainEvent(e: BrainEvent) {
   if (!isBrainActive()) return
-  buffer.push(e)
-  recentRing.push(e)
+
+  const telemetry = activeTrackId === e.track_id ? getBrainPlaybackTelemetry(e.track_id) : {}
+  const radio = getRadioSessionContext(e.track_id)
+  const radioSupplied = Object.fromEntries(
+    Object.entries(radio).filter(([, value]) => value !== undefined),
+  ) as Partial<BrainEvent>
+  const supplied = Object.fromEntries(
+    Object.entries(e).filter(([, value]) => value !== undefined),
+  ) as Partial<BrainEvent>
+  const event: BrainEvent = {
+    track_id: e.track_id,
+    action: e.action,
+    position_sec: e.position_sec,
+    event_source: 'pc-player',
+    session_id: sessionId,
+    event_id: makeId(),
+    timestamp: new Date().toISOString(),
+    ...radioSupplied,
+    ...telemetry,
+    ...supplied,
+  }
+
+  event.event_id = event.event_id ?? makeId()
+  event.session_id = event.session_id ?? sessionId
+  event.play_id = event.play_id ?? makeId()
+  event.timestamp = event.timestamp ?? new Date().toISOString()
+  event.event_source = event.event_source ?? 'pc-player'
+
+  buffer.push(event)
+  recentRing.push(event)
   if (recentRing.length > RECENT_KEEP) {
     recentRing.splice(0, recentRing.length - RECENT_KEEP)
   }

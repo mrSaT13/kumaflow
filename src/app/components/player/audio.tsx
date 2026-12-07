@@ -23,7 +23,16 @@ import {
 } from '@/store/player.store'
 import { LoopState } from '@/types/playerContext'
 import { usePlaybackSettings } from '@/store/playback.store'
-import { detectSeekBack, reportSeekBack } from '@/service/brain-events'
+import {
+  detectSeekBack,
+  noteBrainPlaybackPause,
+  noteBrainPlaybackPlay,
+  noteBrainPlaybackSample,
+  noteBrainPlaybackSeek,
+  queueBrainEvent,
+  reportSeekBack,
+} from '@/service/brain-events'
+import { takeRadioStartedReason } from '@/service/brain-wave-session'
 import { offlineService } from '@/service/offline-service'
 import { dualUrlBackgroundService } from '@/service/dual-url-background-service'
 import { cacheService } from '@/service/cache-service'
@@ -319,12 +328,57 @@ useEffect(() => {
     let lastSrc = ''
     let lastPos = 0
 
+    const getTrackId = () => selectCurrentSong(usePlayerStore.getState())?.id ?? ''
+    const sample = () => ({
+      trackId: getTrackId(),
+      currentTime: audio.currentTime,
+      duration: audio.duration,
+      paused: audio.paused,
+      seeking: audio.seeking,
+    })
+
     const onTimeUpdate = () => {
-      lastPos = audio.currentTime
+      const cur = audio.currentTime
+      const id = getTrackId()
+      if (id) noteBrainPlaybackSample(sample())
+      lastPos = cur
+    }
+
+    const onPlay = () => {
+      const id = getTrackId()
+      if (!id) return
+      const startedNewTrack = noteBrainPlaybackPlay(sample())
+      if (!startedNewTrack) return
+      const radioStarted = takeRadioStartedReason() === 'radioStarted'
+      queueBrainEvent({
+        track_id: id,
+        action: 'play',
+        position_sec: Math.floor(audio.currentTime),
+        end_position_sec: audio.currentTime,
+        track_duration_sec: Number.isFinite(audio.duration) ? audio.duration : undefined,
+        reason: 'trackStarted',
+        change_reason: radioStarted ? 'radioStarted' : 'play',
+        rendered_position: usePlayerStore.getState().songlist.currentSongIndex,
+        context: usePlayerStore.getState().songlist.currentPlaylistName ?? undefined,
+        event_from: 'player',
+      })
+    }
+
+    const onPause = () => {
+      const id = getTrackId()
+      if (id && !audio.ended) noteBrainPlaybackPause(sample())
+    }
+
+    const onSeeking = () => {
+      const id = getTrackId()
+      if (id) noteBrainPlaybackSeek(sample())
     }
 
     const onSeeked = () => {
       const cur = audio.currentTime
+      const id = getTrackId()
+      if (id) noteBrainPlaybackSeek(sample())
+
       // Сменился трек — просто запоминаем, не событие
       if (audio.src !== lastSrc) {
         lastSrc = audio.src
@@ -335,9 +389,8 @@ useEffect(() => {
       const nearEnd =
         Number.isFinite(dur) && dur > 0 && lastPos > dur - 2
       if (!nearEnd && detectSeekBack(lastPos, cur)) {
-        const id = selectCurrentSong(usePlayerStore.getState())?.id
         if (id) {
-          reportSeekBack(id, cur)
+          reportSeekBack(id, cur, dur, { rendered_position: usePlayerStore.getState().songlist.currentSongIndex })
           // Потрековый счётчик для мозга (sync-from-mobile)
           void import('@/store/ml.store').then((m) => {
             try {
