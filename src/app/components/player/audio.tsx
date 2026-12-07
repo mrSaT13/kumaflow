@@ -308,7 +308,7 @@ useEffect(() => {
     if (isRadio) handleRadio()
   }, [audioRef, isPlaying, isRadio])
 
-  // === BRAIN: детект seek_back централизованно ===
+  // === BRAIN: accurate listening telemetry + seek_back ===
   // Ловит ВСЕ перемотки назад >5с (кнопки ±15/30, слайдеры, верхняя полоса,
   // remote/MPRIS): нативное событие seeked элемента audio.
   // Гарды от ложных: смена трека (другой src) и конец трека (loop/replay).
@@ -350,9 +350,15 @@ useEffect(() => {
     }
 
     audio.addEventListener('timeupdate', onTimeUpdate)
+    audio.addEventListener('play', onPlay)
+    audio.addEventListener('pause', onPause)
+    audio.addEventListener('seeking', onSeeking)
     audio.addEventListener('seeked', onSeeked)
     return () => {
       audio.removeEventListener('timeupdate', onTimeUpdate)
+      audio.removeEventListener('play', onPlay)
+      audio.removeEventListener('pause', onPause)
+      audio.removeEventListener('seeking', onSeeking)
       audio.removeEventListener('seeked', onSeeked)
     }
   }, [audioRef, isSong])

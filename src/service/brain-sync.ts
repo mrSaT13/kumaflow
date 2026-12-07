@@ -153,7 +153,8 @@ export async function reportBrainEvents(events: BrainEvent[]): Promise<{ auto_di
   const userId = brainUserId() ?? (await ensureBrainReady())
   if (!userId) return null
   return brainPost(`/api/users/${userId}/events`, {
-    events: events.map((e) => ({ track_id: e.track_id, action: e.action, position_sec: e.position_sec })),
+    // Preserve additive recommendation telemetry; legacy senders only need base fields.
+    events: events.map((e) => ({ ...e })),
   })
 }
 

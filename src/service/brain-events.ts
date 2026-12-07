@@ -50,8 +50,23 @@ export function detectSeekBack(prevPos: number, nextPos: number): boolean {
 }
 
 /** Удобный репорт seek_back одной строкой (гарды — на вызывателе) */
-export function reportSeekBack(trackId: string, positionSec: number) {
-  queueBrainEvent({ track_id: trackId, action: 'seek_back', position_sec: Math.floor(positionSec) })
+export function reportSeekBack(
+  trackId: string,
+  positionSec: number,
+  durationSec?: number,
+  extra: Partial<BrainEvent> = {},
+) {
+  noteBrainPlaybackSeek({ trackId, currentTime: positionSec, duration: durationSec })
+  queueBrainEvent({
+    ...extra,
+    track_id: trackId,
+    action: 'seek_back',
+    position_sec: Math.floor(positionSec),
+    end_position_sec: extra.end_position_sec ?? positionSec,
+    track_duration_sec: extra.track_duration_sec ?? durationSec,
+    reason: extra.reason ?? 'seek_back',
+    change_reason: extra.change_reason ?? 'seek_back',
+  })
 }
 
 export function getLastSeekPos() {

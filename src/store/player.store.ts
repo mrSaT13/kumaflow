@@ -847,10 +847,26 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
               // «лайк с волны» перестаёт быть вечным нулём. Отправляем после
               // сетевого вызова: к этому моменту id уже проверен сервером.
               if (!isSongStarred) {
+                const currentSong = selectCurrentSong(get())
+                const audio = get().playerState.audioPlayerRef
+                const currentTime = audio && Number.isFinite(audio.currentTime)
+                  ? audio.currentTime
+                  : get().playerProgress.progress || 0
+                const trackDuration = audio && Number.isFinite(audio.duration) && audio.duration > 0
+                  ? audio.duration
+                  : currentSong?.duration || undefined
                 queueBrainEvent({
                   track_id: id,
                   action: 'like',
-                  position_sec: Math.floor(get().playerProgress.progress || 0),
+                  position_sec: Math.floor(currentTime),
+                  end_position_sec: currentTime,
+                  track_duration_sec: trackDuration,
+                  reason: 'like',
+                  change_reason: 'like',
+                  ...getBrainContextFields(
+                    get().songlist.currentPlaylistName,
+                    get().songlist.currentSongIndex,
+                  ),
                 })
               }
 
@@ -1127,10 +1143,23 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                 setPlayingState(true)
                 // === BRAIN 1.6.2: replay ===
                 if (currentSong?.id) {
+                  const replayAudio = get().playerState.audioPlayerRef
                   queueBrainEvent({
                     track_id: currentSong.id,
                     action: 'replay',
                     position_sec: 0,
+                    end_position_sec: replayAudio && Number.isFinite(replayAudio.currentTime)
+                      ? replayAudio.currentTime
+                      : currentSong.duration || undefined,
+                    track_duration_sec: replayAudio && Number.isFinite(replayAudio.duration) && replayAudio.duration > 0
+                      ? replayAudio.duration
+                      : currentSong.duration || undefined,
+                    reason: 'replay',
+                    change_reason: 'replay',
+                    ...getBrainContextFields(
+                      get().songlist.currentPlaylistName,
+                      get().songlist.currentSongIndex,
+                    ),
                   })
                 }
               } else if (hasNextSong() || loopState === LoopState.All) {

@@ -555,6 +555,7 @@ export function wavePublish(
   if (now - lastPublishAt < 5000 && key === lastPublishKey) return
   lastPublishAt = now
   lastPublishKey = key
+  const localSettings = readLocalWaveSettings()
   const payload = {
     user_id: st.userId,
     queue: q,
@@ -573,6 +574,12 @@ export function wavePublish(
     // и по пересечению id с локальным my-wave-last.
     playlist_name: context?.playlistName ?? null,
     is_wave: context?.isWave ?? false,
+    // Сид радио («В стиле: …»). С 0.3.23 сид — якорь волны: без него
+    // принимающее устройство продолжает «обычную» ленту и стиль теряется.
+    radio_seed: readWaveSeed()?.label ?? null,
+    // Пилюли волны (настроение/занятие/…). Едут вместе с очередью, чтобы
+    // другое устройство показало тот же контекст, а не пустую шапку.
+    wave_settings: Object.keys(localSettings).length ? localSettings : null,
   }
   void (async () => {
     const res = await brainRaw(`/api/wave/publish`, {

@@ -50,7 +50,7 @@ export async function brainFetch<T>(path: string, init?: RequestInit, retries = 
       const res = await fetch(url, {
         ...init,
         headers: { ...headers(), ...(init?.headers as Record<string, string> ?? {}) },
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(60000),
       })
       if (res.status === 401 || res.status === 403) {
         console.warn(`[Brain] auth failed ${res.status} for ${path}`)
