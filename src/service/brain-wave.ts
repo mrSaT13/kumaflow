@@ -3,7 +3,7 @@
  * wave/continue + seeds + publish (throttle 5с). Источник внутри SmartAutoDJ.
  */
 
-import { isBrainActive, useBrainStore } from '@/store/brain.store'
+import { isBrainActive, useBrainStore, type BrainWaveMeta, type BrainWaveSeed } from '@/store/brain.store'
 import { ensureBrainReady, requestBrainReady } from './brain-bootstrap'
 import { brainDelete, brainGet, brainPost, brainRaw } from './brain-client'
 import { getBrainSessionId, makeBrainId } from './brain-events'
@@ -30,6 +30,20 @@ export interface WaveTrack {
   renderedPosition?: number
   rendered?: number
   rank?: number
+}
+
+/** Ответ /api/wave/continue — диагностика контракта пилюль. */
+export interface WaveContinueResult {
+  tracks: WaveTrack[]
+  seeds?: string[]
+  profile_version?: string
+  settings_changed?: boolean
+  changed_keys?: string[]
+  accepted_seeds?: BrainWaveSeed[]
+  serialized_seed?: string[]
+  rebuild?: boolean
+  rebuild_reason?: string | null
+  id_for_from?: string | null
 }
 
 let lastPublishAt = 0
@@ -308,12 +322,7 @@ export async function waveContinue(opts: {
   change_reason?: string
   idForFrom?: string
   id_for_from?: string
-}): Promise<{
-  tracks: WaveTrack[]
-  seeds?: string[]
-  /** Мозг отдаёт метку времени (ISO), а не число — см. wave.py:4494. */
-  profile_version?: string
-} | null> {
+}): Promise<WaveContinueResult | null> {
   const st = useBrainStore.getState()
   if (!isBrainActive()) return null
   const uid = st.userId ?? (await ensureBrainReady())
@@ -338,46 +347,65 @@ export async function waveContinue(opts: {
     sequence,
   }
 
-  const res = await brainPost<{
-    tracks: WaveTrack[]
-    seeds?: string[]
-    profile_version?: string
-    applied?: unknown
-  }>(`/api/wave/continue`, {
-    user_id: uid,
-    queue: opts.queue ?? [],
-    current_track_id: opts.currentTrackId ?? null,
-    count: opts.count ?? 20,
-    settings: opts.settings ?? {},
-    exclude_ids: opts.excludeIds ?? [],
-    // device обязателен: без него мозг не может пометить слот как «играет
-    // волна», и принимающее устройство не отличит волну от плейлиста.
-    device: brainDeviceId(),
-    // Preserve additive recommendation telemetry; old events only contain the base fields.
-    recent_events: recentEvents,
-    ratings_delta: opts.ratingsDelta ?? [],
-    session_id: opts.sessionId ?? opts.session_id ?? getBrainSessionId(),
-    radio_session_id: radioSessionId,
-    batch_id: batchId,
-    sequence,
-    event_id: opts.eventId ?? opts.event_id ?? makeBrainId(),
-    play_id: opts.playId ?? opts.play_id ?? makeBrainId(),
-    rendered_position: opts.renderedPosition ?? opts.rendered_position,
-    rebuild_reason: opts.rebuildReason ?? opts.rebuild_reason,
-    change_reason: opts.changeReason ?? opts.change_reason,
-    id_for_from: opts.idForFrom ?? opts.id_for_from,
-    profile_version: st.profileVersion ?? undefined,
-  })
+  const res = await brainPost<WaveContinueResult & { applied?: unknown }>(
+    `/api/wave/continue`,
+    {
+      user_id: uid,
+      queue: opts.queue ?? [],
+      current_track_id: opts.currentTrackId ?? null,
+      count: opts.count ?? 20,
+      settings: opts.settings ?? {},
+      exclude_ids: opts.excludeIds ?? [],
+      // device обязателен: без него мозг не может пометить слот как «играет
+      // волна», и принимающее устройство не отличит волну от плейлиста.
+      device: brainDeviceId(),
+      // Preserve additive recommendation telemetry; old events only contain the base fields.
+      recent_events: recentEvents,
+      ratings_delta: opts.ratingsDelta ?? [],
+      session_id: opts.sessionId ?? opts.session_id ?? getBrainSessionId(),
+      radio_session_id: radioSessionId,
+      batch_id: batchId,
+      sequence,
+      event_id: opts.eventId ?? opts.event_id ?? makeBrainId(),
+      play_id: opts.playId ?? opts.play_id ?? makeBrainId(),
+      rendered_position: opts.renderedPosition ?? opts.rendered_position,
+      rebuild_reason: opts.rebuildReason ?? opts.rebuild_reason,
+      change_reason: opts.changeReason ?? opts.change_reason,
+      id_for_from: opts.idForFrom ?? opts.id_for_from,
+      profile_version: st.profileVersion ?? undefined,
+    },
+  )
   if (!res) return null
 
   const tracks = res.tracks ?? []
   registerRadioSessionTracks(batchContext, tracks)
   if (typeof res.profile_version === 'string' && res.profile_version)
     st.setProfileVersion(res.profile_version)
+
+  const waveMeta: BrainWaveMeta = {
+    at: new Date().toISOString(),
+    settings_changed: res.settings_changed,
+    changed_keys: res.changed_keys,
+    accepted_seeds: res.accepted_seeds,
+    serialized_seed: res.serialized_seed,
+    rebuild: res.rebuild,
+    rebuild_reason: res.rebuild_reason,
+    id_for_from: res.id_for_from,
+    seeds: res.seeds,
+  }
+  st.setLastWave(waveMeta)
+
   return {
     tracks,
     seeds: res.seeds,
     profile_version: res.profile_version,
+    settings_changed: res.settings_changed,
+    changed_keys: res.changed_keys,
+    accepted_seeds: res.accepted_seeds,
+    serialized_seed: res.serialized_seed,
+    rebuild: res.rebuild,
+    rebuild_reason: res.rebuild_reason,
+    id_for_from: res.id_for_from,
   }
 }
 

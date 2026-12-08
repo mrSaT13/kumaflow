@@ -18,6 +18,25 @@ import { createWithEqualityFn } from 'zustand/traditional'
  */
 export type BrainMode = 'brain' | 'local'
 
+/** Диагностика последней выдачи волны — для теста setting* контракта. */
+export interface BrainWaveSeed {
+  type?: string
+  tag?: string
+  value?: string
+}
+
+export interface BrainWaveMeta {
+  at: string | null
+  settings_changed?: boolean
+  changed_keys?: string[]
+  accepted_seeds?: BrainWaveSeed[]
+  serialized_seed?: string[]
+  rebuild?: boolean
+  rebuild_reason?: string | null
+  id_for_from?: string | null
+  seeds?: string[]
+}
+
 export interface BrainState {
   enabled: boolean
   /** 'brain' — мозг авторитетен, 'local' — решения принимает локальный ML. */
@@ -27,6 +46,8 @@ export interface BrainState {
   userId: string | null
   /** Метка профиля от мозга: ISO-строка (wave.py отдаёт datetime, не число). */
   profileVersion: string | null
+  /** Последний ответ /api/wave/continue ( setting* / rebuild / seeds ). */
+  lastWave: BrainWaveMeta | null
   lastSyncAt: string | null
   lastPublishAt: string | null
   lastPublishOk: boolean | null
@@ -39,6 +60,7 @@ export interface BrainState {
   setToken: (v: string) => void
   setUserId: (v: string | null) => void
   setProfileVersion: (v: string | null) => void
+  setLastWave: (v: BrainWaveMeta | null) => void
   setLastSyncAt: (v: string | null) => void
   setLastPublish: (at: string | null, ok: boolean | null, err: string | null) => void
   setAutoSync: (v: boolean) => void
@@ -54,6 +76,7 @@ export const useBrainStore = createWithEqualityFn<BrainState>()(
         token: '',
         userId: null,
         profileVersion: null,
+        lastWave: null,
         lastSyncAt: null,
         lastPublishAt: null,
         lastPublishOk: null,
@@ -65,6 +88,7 @@ export const useBrainStore = createWithEqualityFn<BrainState>()(
         setToken: (v) => set((s) => { s.token = v.trim() }),
         setUserId: (v) => set((s) => { s.userId = v }),
         setProfileVersion: (v) => set((s) => { s.profileVersion = v }),
+        setLastWave: (v) => set((s) => { s.lastWave = v }),
         setLastSyncAt: (v) => set((s) => { s.lastSyncAt = v }),
         setAutoSync: (v) => set((s) => { s.autoSync = v }),
         setLastPublish: (at, ok, err) => set((s) => {
@@ -77,12 +101,13 @@ export const useBrainStore = createWithEqualityFn<BrainState>()(
     ),
     {
       name: 'brain_store',
-      version: 4,
+      version: 5,
       // mode появился в v3. В v2 поля не было, и поведение было ровно как при
       // mode === 'brain', поэтому для старых записей ставим 'brain', а не 'local':
       // иначе перезапуск молча откатил бы авторитет мозга.
       // v4: profileVersion стал строкой (мозг отдаёт ISO-метку времени),
       // в старых записях было число — приводим к null, чтобы поле не врало.
+      // v5: добавлена диагностика последней выдачи волны (lastWave).
       migrate: (persisted) => {
         const s = (persisted ?? {}) as Partial<BrainState>
         return {
@@ -90,6 +115,7 @@ export const useBrainStore = createWithEqualityFn<BrainState>()(
           mode: s.mode === 'local' ? 'local' : 'brain',
           profileVersion:
             typeof s.profileVersion === 'string' ? s.profileVersion : null,
+          lastWave: s.lastWave ?? null,
         } as BrainState
       },
     },

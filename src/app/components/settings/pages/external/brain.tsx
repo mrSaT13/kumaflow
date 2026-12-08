@@ -23,7 +23,7 @@ import { Badge } from '@/app/components/ui/badge'
 import { toast } from 'react-toastify'
 
 export function BrainSettings() {
-  const { enabled, baseUrl, token, userId, lastSyncAt, lastPublishAt, lastPublishOk, lastPublishError, autoSync, setEnabled, setBaseUrl, setToken, setAutoSync } = useBrainStore()
+  const { enabled, baseUrl, token, userId, lastSyncAt, lastPublishAt, lastPublishOk, lastPublishError, lastWave, autoSync, setEnabled, setBaseUrl, setToken, setAutoSync } = useBrainStore()
   const [urlInput, setUrlInput] = useState(baseUrl)
   const [tokenInput, setTokenInput] = useState(token)
   const [checking, setChecking] = useState(false)
@@ -150,6 +150,39 @@ export function BrainSettings() {
         <div className="text-xs text-muted-foreground">
           живая очередь: {lastPublishAt ? `${lastPublishOk ? '✅' : '❌'} ${lastPublishAt}` : '—'}
           {lastPublishError ? ` · ${lastPublishError}` : ''}
+        </div>
+
+        {/* Диагностика последней волны: setting* контракт и rebuild reason */}
+        <div className="space-y-1 border-t pt-4 text-xs text-muted-foreground">
+          <div className="font-medium text-foreground">Последняя волна мозга</div>
+          {!lastWave ? (
+            <div>ещё не было выдачи /api/wave/continue</div>
+          ) : (
+            <>
+              <div>
+                время: {lastWave.at} · settings_changed:{' '}
+                {lastWave.settings_changed ? 'да' : 'нет'} · rebuild:{' '}
+                {lastWave.rebuild ? 'да' : 'нет'} · reason:{' '}
+                {lastWave.rebuild_reason || '—'}
+              </div>
+              <div>changed_keys: {lastWave.changed_keys?.length ? lastWave.changed_keys.join(', ') : '—'}</div>
+              <div>
+                accepted_seeds:{' '}
+                {lastWave.accepted_seeds?.length
+                  ? lastWave.accepted_seeds
+                      .map((s) => `${s.type || '?'}:${s.tag || s.value || ''}`)
+                      .join(', ')
+                  : '—'}
+              </div>
+              <div>
+                serialized_seed:{' '}
+                {lastWave.serialized_seed?.length
+                  ? lastWave.serialized_seed.join(', ')
+                  : '—'}
+              </div>
+              <div>id_for_from: <code className="font-mono">{lastWave.id_for_from || '—'}</code></div>
+            </>
+          )}
         </div>
 
         {/* Это устройство: слот в мозге + своё имя (видно в «Продолжить с …») */}
