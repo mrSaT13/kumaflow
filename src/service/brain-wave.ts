@@ -7,10 +7,52 @@ import { isBrainActive, useBrainStore, type BrainWaveMeta, type BrainWaveSeed } 
 import { ensureBrainReady, requestBrainReady } from './brain-bootstrap'
 import { brainDelete, brainGet, brainPost, brainRaw } from './brain-client'
 import { getBrainSessionId, makeBrainId } from './brain-events'
+import { isWaveInFlight, setWaveInFlight } from './brain-priority'
 import { filterRadioSessionEvents, getRadioSessionContext, nextBrainBatch, registerRadioSessionTracks } from './brain-wave-session'
 import type { BrainEvent, BrainRating } from './brain-sync'
 import { readWaveSeed } from './wave-identity'
 import { readLocalWaveSettings } from './wave-settings-local'
+
+// Хвост general-purpose fetch — 60с. Для волны это мало: сервер может считать
+// её минуты, и раньше клиент обрывал запрос, а сервер продолжал считать её
+// вхолостую (и получал ещё два повтора сверху). Волна — критический путь,
+// ждём дольше и НЕ повторяем: повтор = ещё одно вычисление на сервере.
+const WAVE_TIMEOUT_MS = 180_000
+
+// ==================== Один запрос волны на устройство ====================
+// Пока волна считается, новый вызов не уходит параллельно: он встаёт в
+// очередь, а несколько ожидающих схлопываются в ПОСЛЕДНИЙ (устаревшие
+// получают null). Параллельные волны на сервере держат пул БД и CPU и
+// замедляют друг друга, поэтому сериализация быстрее, чем кажется.
+let pendingWave: { run: () => Promise<unknown>; resolve: (value: unknown) => void } | null = null
+
+function enqueueLatestWave<T>(run: () => Promise<T>): Promise<T | null> {
+  if (!isWaveInFlight()) {
+    setWaveInFlight(true)
+    return drainWave(run)
+  }
+  // Уже считаем: ожидающий запрос вытесняется новым (он получит null).
+  if (pendingWave) pendingWave.resolve(null)
+  return new Promise<T | null>((resolve) => {
+    pendingWave = { run, resolve: resolve as (value: unknown) => void }
+  })
+}
+
+async function drainWave<T>(run: () => Promise<T>): Promise<T | null> {
+  try {
+    return await run()
+  } finally {
+    const next = pendingWave
+    pendingWave = null
+    if (next) {
+      // Флаг «в полёте» не снимаем между задачами: телеметрия подождёт всю
+      // серию, а не проскочит между двумя волнами.
+      drainWave(next.run).then(next.resolve, () => next.resolve(null))
+    } else {
+      setWaveInFlight(false)
+    }
+  }
+}
 
 export interface WaveSettings {
   activity?: string
@@ -313,7 +355,7 @@ export function mapWaveSettings(local: Record<string, unknown>): WaveSettings {
   }
 }
 
-export async function waveContinue(opts: {
+export interface WaveContinueOptions {
   queue: string[]
   currentTrackId?: string | null
   count?: number
@@ -340,7 +382,13 @@ export async function waveContinue(opts: {
   change_reason?: string
   idForFrom?: string
   id_for_from?: string
-}): Promise<WaveContinueResult | null> {
+}
+
+export function waveContinue(opts: WaveContinueOptions): Promise<WaveContinueResult | null> {
+  return enqueueLatestWave(() => requestWaveContinue(opts))
+}
+
+async function requestWaveContinue(opts: WaveContinueOptions): Promise<WaveContinueResult | null> {
   const st = useBrainStore.getState()
   if (!isBrainActive()) return null
   const uid = st.userId ?? (await ensureBrainReady())
@@ -392,6 +440,9 @@ export async function waveContinue(opts: {
       id_for_from: opts.idForFrom ?? opts.id_for_from,
       profile_version: st.profileVersion ?? undefined,
     },
+    // Волну не повторяем: повтор после таймаута создаёт на сервере ЕЩЁ одно
+    // вычисление, пока первое продолжает жить. Ждём долго (см. WAVE_TIMEOUT_MS).
+    { retries: 0, timeoutMs: WAVE_TIMEOUT_MS },
   )
   if (!res) return null
 

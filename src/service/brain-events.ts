@@ -5,6 +5,8 @@
  */
 
 import { reportBrainEvents, type BrainEvent } from './brain-sync'
+import { brainBackoffRemainingMs } from './brain-client'
+import { isWaveInFlight } from './brain-priority'
 import { filterRadioSessionEvents, getRadioSessionContext, getRadioSessionId } from './brain-wave-session'
 import { isBrainActive } from '@/store/brain.store'
 
@@ -197,6 +199,10 @@ export function queueBrainEvent(e: BrainEvent) {
 
 export async function flushBrainEvents() {
   if (!isBrainActive() || buffer.length === 0) return
+  // Волна важнее телеметрии: свежие события уже едут внутри wave/continue
+  // (recent_events), поэтому отдельный POST подождёт, пока волна в полёте
+  // или пока мозг просит паузу после 429. Буфер не чистим до отправки.
+  if (isWaveInFlight() || brainBackoffRemainingMs() > 0) return
   const batch = buffer.splice(0, buffer.length)
   await reportBrainEvents(batch).catch(() => undefined)
 }
