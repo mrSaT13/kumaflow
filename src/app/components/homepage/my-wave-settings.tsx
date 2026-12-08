@@ -325,16 +325,18 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
         extraMoods.some((m) => m.code === mood) ? extraMoods.filter((m) => m.code === mood) : [],
       )
 
-  const handleSave = () => {
+  const handleSave = async () => {
     // Сохраняем настройки в localStorage
     const settings = { activity, characteristic, mood, language }
     localStorage.setItem(WAVE_SETTINGS_KEY, JSON.stringify(settings))
     localStorage.setItem(WAVE_SOURCE_KEY, source)
 
     // Общие пилюли — на сервер (PUT /api/wave/settings, "" стирает пилюлю).
-    // Best-effort: локальное уже сохранено, сервер догонит остальные устройства.
+    // Ждём ответ ДО onApplied(): иначе следующий waveContinue успеет взять
+    // ещё старые stored-пилюли (например «Незнакомое»), и новая волна
+    // сгенерируется по прошлым настройкам.
     if (isBrainActive()) {
-      waveSettingsPut({
+      await waveSettingsPut({
         activity: activity || '',
         characteristic: characteristic || '',
         mood: mood || '',

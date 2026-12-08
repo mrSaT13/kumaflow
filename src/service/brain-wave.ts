@@ -281,17 +281,35 @@ export async function waveResume(
   return brainGet<WaveResume>(`/api/wave/resume?${q.toString()}`)
 }
 
-/** Маппинг локальных настроек волны в формат мозга */
+/** Маппинг локальных настроек волны в формат мозга.
+ *
+ * Важно: пустая пилюля отправляется как '' (явный «авто/сброс»), а не как
+ * undefined. Иначе JSON.stringify выкинет ключ, а мозг подставит старое
+ * сохранённое значение из wave_settings — и «Незнакомое/Вечеринка»
+ * продолжат влиять на новую волну после сброса.
+ */
 export function mapWaveSettings(local: Record<string, unknown>): WaveSettings {
+  const keys = ['activity', 'characteristic', 'mood', 'language'] as const
+  const legacy: Record<string, string> = {
+    activity: 'myWaveActivity',
+    characteristic: 'myWaveCharacteristic',
+    mood: 'myWaveMood',
+    language: 'myWaveLanguage',
+  }
+  const hasAny = keys.some((k) => k in local || legacy[k] in local)
+  if (!hasAny) return {}
   const s = (k: string) => {
-    const v = local[k]
-    return typeof v === 'string' && v.trim() ? v.trim() : undefined
+    for (const key of [k, legacy[k]]) {
+      const v = local[key]
+      if (typeof v === 'string' && v.trim()) return v.trim()
+    }
+    return ''
   }
   return {
-    activity: s('activity') ?? s('myWaveActivity'),
-    characteristic: s('characteristic') ?? s('myWaveCharacteristic'),
-    mood: s('mood') ?? s('myWaveMood'),
-    language: s('language') ?? s('myWaveLanguage'),
+    activity: s('activity'),
+    characteristic: s('characteristic'),
+    mood: s('mood'),
+    language: s('language'),
   }
 }
 
