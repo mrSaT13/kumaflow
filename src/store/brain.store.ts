@@ -25,7 +25,8 @@ export interface BrainState {
   baseUrl: string
   token: string
   userId: string | null
-  profileVersion: number
+  /** Метка профиля от мозга: ISO-строка (wave.py отдаёт datetime, не число). */
+  profileVersion: string | null
   lastSyncAt: string | null
   lastPublishAt: string | null
   lastPublishOk: boolean | null
@@ -37,7 +38,7 @@ export interface BrainState {
   setBaseUrl: (v: string) => void
   setToken: (v: string) => void
   setUserId: (v: string | null) => void
-  setProfileVersion: (v: number) => void
+  setProfileVersion: (v: string | null) => void
   setLastSyncAt: (v: string | null) => void
   setLastPublish: (at: string | null, ok: boolean | null, err: string | null) => void
   setAutoSync: (v: boolean) => void
@@ -52,7 +53,7 @@ export const useBrainStore = createWithEqualityFn<BrainState>()(
         baseUrl: '',
         token: '',
         userId: null,
-        profileVersion: 0,
+        profileVersion: null,
         lastSyncAt: null,
         lastPublishAt: null,
         lastPublishOk: null,
@@ -76,13 +77,20 @@ export const useBrainStore = createWithEqualityFn<BrainState>()(
     ),
     {
       name: 'brain_store',
-      version: 3,
+      version: 4,
       // mode появился в v3. В v2 поля не было, и поведение было ровно как при
       // mode === 'brain', поэтому для старых записей ставим 'brain', а не 'local':
       // иначе перезапуск молча откатил бы авторитет мозга.
+      // v4: profileVersion стал строкой (мозг отдаёт ISO-метку времени),
+      // в старых записях было число — приводим к null, чтобы поле не врало.
       migrate: (persisted) => {
         const s = (persisted ?? {}) as Partial<BrainState>
-        return { ...s, mode: s.mode === 'local' ? 'local' : 'brain' } as BrainState
+        return {
+          ...s,
+          mode: s.mode === 'local' ? 'local' : 'brain',
+          profileVersion:
+            typeof s.profileVersion === 'string' ? s.profileVersion : null,
+        } as BrainState
       },
     },
   ),

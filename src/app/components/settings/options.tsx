@@ -1,4 +1,5 @@
 import {
+  Brain,
   CircleUserRound,
   Database,
   EarthLock,
@@ -31,6 +32,7 @@ export type SettingsOptions =
   | 'cache'
   | 'accounts'
   | 'account'
+  | 'brain'
   | 'desktop'
   | 'privacy'
   | 'about'
@@ -45,13 +47,14 @@ const accountOption: OptionsData = { id: 'account', icon: CircleUserRound }
 const desktopOption: OptionsData = { id: 'desktop', icon: LaptopIcon }
 const cacheOption: OptionsData = { id: 'cache', icon: Database }
 const localMusicOption: OptionsData = { id: 'local-music', icon: Music2 }
+const brainOption: OptionsData = { id: 'brain', icon: Brain }
 
 const options: OptionsData[] = [
   { id: 'appearance', icon: Paintbrush },
   { id: 'language', icon: Globe },
   { id: 'audio', icon: Headphones },
   { id: 'content', icon: FileText },
-  ...(isDesktop() ? [localMusicOption, cacheOption, accountsOption, accountOption, desktopOption] : []),
+  ...(isDesktop() ? [localMusicOption, cacheOption, accountsOption, accountOption, brainOption, desktopOption] : []),
   { id: 'privacy', icon: EarthLock },
   { id: 'about', icon: Info },
 ]

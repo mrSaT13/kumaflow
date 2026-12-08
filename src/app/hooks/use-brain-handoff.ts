@@ -212,6 +212,10 @@ export function useBrainHandoff(): BrainHandoff {
         // из 17 — и isMyWave оставался false.
         const fromBrainWave = !!r.is_wave
         const brainName = (r.playlist_name ?? '').trim()
+        // Сид радио с мозга («В стиле: X»). Имя плейлиста обычно уже есть,
+        // но если источник не прислал имя — сид оставит ленту узнаваемой.
+        const radioSeed = (r.radio_seed ?? '').trim()
+        const seedName = radioSeed ? `Радио: ${radioSeed}` : ''
         // is_wave от мозга — источник истины. Имя может быть любым
         // («Продолжить · SamsungS10+»), а isMyWave проверяет именно его.
         // Поэтому при подтверждённой волне метку добавляем принудительно,
@@ -219,8 +223,8 @@ export function useBrainHandoff(): BrainHandoff {
         const resolvedName = fromBrainWave
           ? (isWavePlaylistName(brainName)
               ? brainName
-              : `${brainName || `Продолжить · ${dev}`} · Моя волна`)
-          : (brainName || `Продолжить · ${dev}`)
+              : `${brainName || seedName || `Продолжить · ${dev}`} · Моя волна`)
+          : (brainName || seedName || `Продолжить · ${dev}`)
 
         const { playlistName, detection } = adoptWaveQueue(
           songs.map((s) => s.id),
@@ -238,6 +242,9 @@ export function useBrainHandoff(): BrainHandoff {
             if (hint) saveWaveContext(songs.map((x) => x.id), hint, 'brain')
           } else {
             saveWaveContext(songs.map((x) => x.id), '', 'brain')
+          }
+          if (seedName) {
+            saveWaveContext(songs.map((x) => x.id), seedName, 'brain')
           }
           console.log(`[BrainHandoff] Моя волна по данным мозга: "${playlistName}"`)
         } else {

@@ -11,6 +11,7 @@ import { Language } from './language'
 import { LocalMusicSettings } from './content/local-music'
 import { Privacy } from './privacy'
 import { AboutSettings } from './about'
+import { BrainSettings } from './external/brain'
 
 const pages: Record<SettingsOptions, JSX.Element> = {
   appearance: <Appearance />,
@@ -21,6 +22,7 @@ const pages: Record<SettingsOptions, JSX.Element> = {
   cache: <CacheSettings />,
   accounts: <Accounts />,
   account: <Account />,
+  brain: <BrainSettings />,
   desktop: <Desktop />,
   privacy: <Privacy />,
   about: <AboutSettings />,
