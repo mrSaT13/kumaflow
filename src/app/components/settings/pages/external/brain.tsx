@@ -153,20 +153,23 @@ export function BrainSettings() {
         </div>
 
         {/* Диагностика последней волны: setting* контракт и rebuild reason */}
-        <div className="space-y-1 border-t pt-4 text-xs text-muted-foreground">
+        <div className="min-w-0 space-y-1 overflow-hidden border-t pt-4 text-xs text-muted-foreground">
           <div className="font-medium text-foreground">Последняя волна мозга</div>
           {!lastWave ? (
             <div>ещё не было выдачи /api/wave/continue</div>
           ) : (
             <>
-              <div>
+              <div className="break-all">
                 время: {lastWave.at} · settings_changed:{' '}
                 {lastWave.settings_changed ? 'да' : 'нет'} · rebuild:{' '}
                 {lastWave.rebuild ? 'да' : 'нет'} · reason:{' '}
                 {lastWave.rebuild_reason || '—'}
               </div>
-              <div>changed_keys: {lastWave.changed_keys?.length ? lastWave.changed_keys.join(', ') : '—'}</div>
-              <div>
+              <div className="break-all">
+                changed_keys:{' '}
+                {lastWave.changed_keys?.length ? lastWave.changed_keys.join(', ') : '—'}
+              </div>
+              <div className="break-all">
                 accepted_seeds:{' '}
                 {lastWave.accepted_seeds?.length
                   ? lastWave.accepted_seeds
@@ -174,13 +177,16 @@ export function BrainSettings() {
                       .join(', ')
                   : '—'}
               </div>
-              <div>
+              <div className="break-all">
                 serialized_seed:{' '}
                 {lastWave.serialized_seed?.length
                   ? lastWave.serialized_seed.join(', ')
                   : '—'}
               </div>
-              <div>id_for_from: <code className="font-mono">{lastWave.id_for_from || '—'}</code></div>
+              <div className="break-all">
+                id_for_from:{' '}
+                <code className="font-mono">{lastWave.id_for_from || '—'}</code>
+              </div>
             </>
           )}
         </div>
