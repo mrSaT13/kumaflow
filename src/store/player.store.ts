@@ -7,6 +7,7 @@ import { immer } from 'zustand/middleware/immer'
 import { shallow } from 'zustand/shallow'
 import { createWithEqualityFn } from 'zustand/traditional'
 import { behaviorTracker } from '@/service/behavior-tracker'
+import { isArtistBanned } from '@/service/ban-filter'
 import { noteBrainPlaybackEnd, noteBrainPlaybackSample, queueBrainEvent } from '@/service/brain-events'
 import { endBrainRadioSession, getRadioSessionId } from '@/service/brain-wave-session'
 import { wavePublish } from '@/service/brain-wave'
@@ -1034,6 +1035,43 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                 state.songlist.shuffledList = newShuffledList
                 state.songlist.currentSongIndex = updatedCurrentIndex
                 state.songlist.originalSongIndex = updatedOriginalIndex
+              })
+            },
+            purgeArtistFromQueue: (bannedArtists) => {
+              if (!bannedArtists || bannedArtists.length === 0) return
+
+              const { currentList, originalList, shuffledList, currentSongIndex } =
+                get().songlist
+              if (currentSongIndex < 0 || currentList.length === 0) return
+
+              // Текущий трек доигрываем до конца: индекс currentList не трогаем.
+              const currentSongId = currentList[currentSongIndex]?.id
+              const isBanned = (s: ISong) =>
+                isArtistBanned(s.artistId, s.artist, bannedArtists)
+
+              // В currentList режем только хвост — все позиции <= текущей
+              // остаются нетронутыми, поэтому currentSongIndex валиден.
+              const newCurrentList = currentList.filter(
+                (s, i) => i <= currentSongIndex || s.id === currentSongId || !isBanned(s),
+              )
+              // original/shuffle индексируем по id текущего трека (как в setQueueTail).
+              const newOriginalList = originalList.filter(
+                (s) => s?.id === currentSongId || !isBanned(s),
+              )
+              const newShuffledList = shuffledList.filter(
+                (s) => s?.id === currentSongId || !isBanned(s),
+              )
+              const newOriginalIndex = Math.max(
+                0,
+                newOriginalList.findIndex((s) => s.id === currentSongId),
+              )
+
+              set((state) => {
+                state.songlist.currentList = newCurrentList
+                state.songlist.originalList = newOriginalList
+                state.songlist.shuffledList = newShuffledList
+                state.songlist.originalSongIndex = newOriginalIndex
+                // state.songlist.currentSongIndex намеренно не меняем.
               })
             },
             moveSongInQueue: (fromIndex: number, toIndex: number) => {

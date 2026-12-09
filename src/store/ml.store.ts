@@ -735,10 +735,15 @@ export const useMLStore = createWithEqualityFn<MLStore>()(
                 state.profile.bannedArtists = []
               }
 
-              // Добавляем в bannedArtists
+              // Добавляем в bannedArtists (ID + именная запись: бан по имени
+              // и бан по external id — разные ключи, матчим «имя ИЛИ id»).
               if (!state.profile.bannedArtists.includes(artistId)) {
                 state.profile.bannedArtists.push(artistId)
                 console.log(`[ML Store] 🚫 Artist banned: ${artistName} (${artistId})`)
+              }
+              const nameKey = `name:${(artistName || '').trim()}`
+              if (nameKey !== 'name:' && !state.profile.bannedArtists.includes(nameKey)) {
+                state.profile.bannedArtists.push(nameKey)
               }
 
               // Удаляем из preferredArtists если есть
@@ -747,6 +752,11 @@ export const useMLStore = createWithEqualityFn<MLStore>()(
                 console.log(`[ML Store] 🗑️ Removed from preferredArtists: ${artistName}`)
               }
             })
+            // Мгновенная чистка уже stand-by треков забаненного артиста.
+            // Передаём весь список: там могут быть и 'name:<имя>' с мозга.
+            usePlayerStore
+              .getState()
+              .actions.purgeArtistFromQueue([...(get().profile.bannedArtists || [])])
             // Мгновенный пуш бана в мозг (best-effort; автосинк продублирует).
             // Динамический импорт — brain-sync статически тянет этот стор.
             void import('@/service/brain-sync').then((m) =>
@@ -795,6 +805,10 @@ export const useMLStore = createWithEqualityFn<MLStore>()(
                 }
               }
             })
+            // Бан с мозга тоже должен резать уже лежащую в очереди музыку.
+            usePlayerStore
+              .getState()
+              .actions.purgeArtistFromQueue([...(get().profile.bannedArtists || [])])
           },
 
           mergeServerTaste: (liked, disliked) => {

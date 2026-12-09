@@ -186,6 +186,12 @@ export interface IPlayerActions {
   setQueueTail: (songlist: ISong[]) => void
   setLastOnQueue: (songlist: ISong[]) => void
   removeSongFromQueue: (id: string) => void
+  /**
+   * Вырезать из очереди уже stand-by треки забаненных артистов.
+   * Текущий трек и всё до него остаются на месте — индексы не сдвигаются.
+   * Бан может быть ID, именем или 'name:<имя>' — семантика ban-filter.
+   */
+  purgeArtistFromQueue: (bannedArtists: string[]) => void
   moveSongInQueue: (fromIndex: number, toIndex: number) => void
   setMainDrawerState: (state: boolean) => void
   setQueueState: (state: boolean) => void
