@@ -201,7 +201,7 @@ export interface IPlayerActions {
   toggleQueueAndLyrics: () => void
   closeDrawer: () => void
   playFirstSongInQueue: () => void
-  handleSongEnded: () => void
+  handleSongEnded: () => Promise<void> | void
   getCurrentProgress: () => number
   resetConfig: () => void
   setPlayPodcast: (

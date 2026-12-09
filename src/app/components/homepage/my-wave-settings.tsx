@@ -15,6 +15,8 @@ import {
 } from 'lucide-react'
 import { waveSettingsGet, waveSettingsPut, waveOptions } from '@/service/brain-wave'
 import { WAVE_SETTINGS_KEY } from '@/service/wave-settings-local'
+import { clearPendingWaveApply, setPendingWaveApply } from '@/service/wave-pending-apply'
+import { usePlayerStore } from '@/store/player.store'
 
 export const WAVE_SOURCE_KEY = 'my-wave-source'
 // Тип переехал в service/wave-identity — там же контекст волны и её распознавание.
@@ -25,6 +27,17 @@ export function getWaveSource(): WaveSource {
     return localStorage.getItem(WAVE_SOURCE_KEY) === 'brain' ? 'brain' : 'local'
   } catch {
     return 'local'
+  }
+}
+
+function hasCurrentTrack(): boolean {
+  try {
+    const state = usePlayerStore.getState()
+    const list = state.songlist.currentList ?? []
+    const idx = state.songlist.currentSongIndex ?? -1
+    return idx >= 0 && idx < list.length && Boolean(list[idx]?.id)
+  } catch {
+    return false
   }
 }
 
@@ -235,6 +248,7 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
   const [characteristic, setCharacteristic] = useState<string>('')
   const [mood, setMood] = useState<string>('')
   const [language, setLanguage] = useState<string>('')
+  const [applyAfterCurrentTrack, setApplyAfterCurrentTrack] = useState(false)
   // Источник Волны как в мобайле (локальный AutoDJ / Brain)
   const [source, setSource] = useState<WaveSource>('local')
   const [brainOn, setBrainOn] = useState<boolean>(false)
@@ -325,11 +339,13 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
         extraMoods.some((m) => m.code === mood) ? extraMoods.filter((m) => m.code === mood) : [],
       )
 
-  const handleSave = async () => {
+  const persistSettings = async (
+    settings: { activity: string; characteristic: string; mood: string; language: string },
+    waveSource: WaveSource,
+  ) => {
     // Сохраняем настройки в localStorage
-    const settings = { activity, characteristic, mood, language }
     localStorage.setItem(WAVE_SETTINGS_KEY, JSON.stringify(settings))
-    localStorage.setItem(WAVE_SOURCE_KEY, source)
+    localStorage.setItem(WAVE_SOURCE_KEY, waveSource)
 
     // Общие пилюли — на сервер (PUT /api/wave/settings, "" стирает пилюлю).
     // Ждём ответ ДО onApplied(): иначе следующий waveContinue успеет взять
@@ -337,31 +353,52 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
     // сгенерируется по прошлым настройкам.
     if (isBrainActive()) {
       await waveSettingsPut({
-        activity: activity || '',
-        characteristic: characteristic || '',
-        mood: mood || '',
-        language: language || '',
+        activity: settings.activity || '',
+        characteristic: settings.characteristic || '',
+        mood: settings.mood || '',
+        language: settings.language || '',
       }).catch(() => undefined)
     }
     
-    console.log('Saving My Wave settings:', settings, 'source:', source)
+    console.log('Saving My Wave settings:', settings, 'source:', waveSource)
+  }
+
+  const handleSave = async () => {
+    const settings = { activity, characteristic, mood, language }
+    const hint = [activity, characteristic, mood, language].filter(Boolean).map(waveLabel).join(' • ')
+    const defer = applyAfterCurrentTrack && hasCurrentTrack()
+
+    // Повторное «Применить» отменяет предыдущий pending; последний выбор побеждает.
+    clearPendingWaveApply()
+
+    if (defer) {
+      // Не трогаем localStorage + сервер + morph, пока текущий трек не закончился.
+      setPendingWaveApply(async () => {
+        await persistSettings(settings, source)
+        onApplied?.()
+      })
+    } else {
+      await persistSettings(settings, source)
+      // Как в мобиле (_applyWave): применить = сразу перегенерировать.
+      onApplied?.()
+    }
 
     if (source === 'brain' && !isBrainActive()) {
       toast.warning('Мозг не подключен — сыграет локальная Волна. Включи мозг в Настройки → Внешние API.', {
         autoClose: 4000,
       })
     } else {
-      toast.success(activeHint ? `Волна (${source === 'brain' ? 'Мозг' : 'локально'}): ${activeHint}` : 'Настройки сохранены!', {
+      toast.success(hint ? `Волна (${source === 'brain' ? 'Мозг' : 'локально'}): ${hint}` : 'Настройки сохранены!', {
         autoClose: 1500,
       })
     }
     
     onClose()
-    // Как в мобайле (_applyWave): применить = сразу перегенерировать
-    onApplied?.()
+    if (defer) toast.info('Применю после текущего трека.', { autoClose: 1800 })
   }
 
   const handleReset = () => {
+    clearPendingWaveApply()
     setActivity('')
     setCharacteristic('')
     setMood('')
@@ -532,6 +569,17 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
           {activeHint ? (
             <p className="wave-hint">Волна: {activeHint}</p>
           ) : null}
+          <label
+            style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0', fontSize: 12, color: '#666' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <input
+              type="checkbox"
+              checked={applyAfterCurrentTrack}
+              onChange={(e) => setApplyAfterCurrentTrack(e.target.checked)}
+            />
+            <span>Применить после текущего трека</span>
+          </label>
           <button className="save-button" onClick={handleSave}>
             Применить
           </button>

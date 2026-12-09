@@ -1176,7 +1176,7 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                 state.songlist.currentSongIndex = 0
               })
             },
-            handleSongEnded: () => {
+            handleSongEnded: async () => {
               const { loopState } = get().playerState
               const currentSong = selectCurrentSong(get())
               const {
@@ -1241,7 +1241,13 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                 timeAwareHistory.logPlay(currentSong.id)
               }
 
+              const runPendingWaveApply = async () => {
+                const m = await import('@/service/wave-pending-apply')
+                await m.runPendingWaveApply()
+              }
+
               if (loopState === LoopState.One) {
+                await runPendingWaveApply()
                 // Повтор одного трека — перезапускаем с начала
                 resetProgress()
                 setPlayingState(true)
@@ -1266,12 +1272,15 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                     ),
                   })
                 }
-              } else if (hasNextSong() || loopState === LoopState.All) {
-                playNextSong()
-                setPlayingState(true)
               } else {
-                // Конец плейлиста — останавливаем, но НЕ стираем очередь
-                setPlayingState(false)
+                await runPendingWaveApply()
+                if (hasNextSong() || loopState === LoopState.All) {
+                  playNextSong()
+                  setPlayingState(true)
+                } else {
+                  // Конец плейлиста — останавливаем, но НЕ стираем очередь
+                  setPlayingState(false)
+                }
               }
             },
             getCurrentProgress: () => {
