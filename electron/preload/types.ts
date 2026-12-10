@@ -101,6 +101,12 @@ export interface IKumaFlowAPI {
   ) => Promise<any>
   // External fetch proxy (for CORS)
   fetchExternal: (url: string) => Promise<any>
+  // Системное шифрование секретов (Electron safeStorage)
+  secureStore: {
+    available: () => Promise<boolean>
+    encrypt: (plain: string) => Promise<{ ok: boolean; value?: string }>
+    decrypt: (payload: string) => Promise<{ ok: boolean; value?: string }>
+  }
   // Tray menu events
   onOpenSearch: (callback: () => void) => void
   onGenerateMyWave: (callback: () => void) => void

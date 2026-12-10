@@ -27,8 +27,6 @@ export interface ExportData {
   listenbrainz?: unknown
   /** Last.fm session key */
   lastfmToken?: string
-  /** ListenBrainz user token */
-  listenbrainzToken?: string
 }
 
 /**
@@ -96,11 +94,8 @@ function getAllSettings(): ExportData {
       exportData.lastfmToken = lastfmToken
     }
 
-    // ListenBrainz token
-    const listenbrainzToken = localStorage.getItem('listenbrainz_token')
-    if (listenbrainzToken) {
-      exportData.listenbrainzToken = listenbrainzToken
-    }
+    // ListenBrainz token в экспорт не попадает: он хранится зашифрованным
+    // и не должен уезжать в файл настроек.
 
     // Любимые артисты (из ML store)
     if (exportData.ml?.state?.profile?.preferredArtists) {
@@ -337,10 +332,6 @@ async function applyImportData(data: ExportData) {
 
   if (data.lastfmToken) {
     localStorage.setItem('lastfm_session_key', data.lastfmToken)
-  }
-
-  if (data.listenbrainzToken) {
-    localStorage.setItem('listenbrainz_token', data.listenbrainzToken)
   }
 
   if (data.likedSongs?.length) {

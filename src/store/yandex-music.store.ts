@@ -2,6 +2,32 @@ import { devtools, subscribeWithSelector } from 'zustand/middleware'
 import { immer } from 'zustand/middleware/immer'
 import { createWithEqualityFn } from 'zustand/traditional'
 import { persist } from 'zustand/middleware'
+import { SECURE_PREFIX, decryptSecret, encryptSecret } from '@/service/secure-persist'
+
+/** Токен Яндекс-музыки в localStorage шифруем системным ключом. */
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value))
+}
+
+async function encodeYandexPersisted(value: any): Promise<any> {
+  const out = cloneJson(value)
+  const token = out?.state?.settings?.yandexMusicToken
+  if (typeof token === 'string' && token && !token.startsWith(SECURE_PREFIX)) {
+    const enc = await encryptSecret(token)
+    if (enc) out.state.settings.yandexMusicToken = enc
+  }
+  return out
+}
+
+async function decodeYandexPersisted(value: any): Promise<any> {
+  const out = cloneJson(value)
+  const token = out?.state?.settings?.yandexMusicToken
+  if (typeof token === 'string' && token.startsWith(SECURE_PREFIX)) {
+    const plain = await decryptSecret(token)
+    out.state.settings.yandexMusicToken = plain ?? ''
+  }
+  return out
+}
 
 export interface YandexMusicSettings {
   yandexMusicEnabled: boolean
@@ -71,10 +97,21 @@ export const useYandexMusicStore = createWithEqualityFn<YandexMusicStore>()(
       storage: {
         getItem: async (name) => {
           const item = localStorage.getItem(name)
-          return item ? JSON.parse(item) : null
+          if (!item) return null
+          const parsed = JSON.parse(item)
+          const inMemory = await decodeYandexPersisted(parsed)
+          try {
+            const forDisk = await encodeYandexPersisted(parsed)
+            const encoded = JSON.stringify(forDisk)
+            if (encoded !== item) localStorage.setItem(name, encoded)
+          } catch {
+            // оставим как есть
+          }
+          return inMemory
         },
         setItem: async (name, value) => {
-          localStorage.setItem(name, JSON.stringify(value))
+          const forDisk = await encodeYandexPersisted(value)
+          localStorage.setItem(name, JSON.stringify(forDisk))
         },
         removeItem: async (name) => {
           localStorage.removeItem(name)

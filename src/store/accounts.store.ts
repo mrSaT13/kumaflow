@@ -34,7 +34,7 @@ export interface Account {
   // Данные сервера
   serverUrl: string
   username: string
-  password?: string  // Зашифрованный пароль (TODO: шифрование)
+  password?: string  // В памяти — открытый; на диск пишется через safeStorage
   serverType: ServerType
 
   // Версия сервера (заполняется при подключении)
@@ -172,6 +172,83 @@ const defaultState: AccountsStore = {
 /**
  * Создание store
  */
+// ── Шифрование паролей на диске ────────────────────────────────────────────
+// localStorage — обычный файл, читаемый любым скриптом/бэкапом. Пароль
+// шифруем системным ключом (Electron safeStorage: DPAPI/Keychain) через
+// main-процесс. В памяти store пароль остаётся открытым — иначе сломались
+// бы запросы к Subsonic.
+const SECURE_PREFIX = 'enc:v1:'
+let secureWarned = false
+
+function secureStore(): any | null {
+  if (typeof window === 'undefined') return null
+  const api = (window as any).api
+  return api?.secureStore ?? null
+}
+
+async function encryptForDisk(plain: string): Promise<string | null> {
+  const sec = secureStore()
+  if (!sec?.encrypt) return null
+  try {
+    const res = await sec.encrypt(plain)
+    if (res?.ok && typeof res.value === 'string') {
+      return `${SECURE_PREFIX}${res.value}`
+    }
+  } catch {
+    // ниже — общий warning
+  }
+  if (!secureWarned) {
+    secureWarned = true
+    console.warn('[Accounts] safeStorage недоступен — пароль останется в localStorage (dev/web)')
+  }
+  return null
+}
+
+async function decryptFromDisk(value: string): Promise<string | null> {
+  const sec = secureStore()
+  if (!sec?.decrypt) return null
+  try {
+    const res = await sec.decrypt(value.slice(SECURE_PREFIX.length))
+    if (res?.ok && typeof res.value === 'string') return res.value
+  } catch {
+    // ключ мог смениться/сброситься — попросим войти заново
+  }
+  return null
+}
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value))
+}
+
+/** Значение для localStorage: пароли шифруем, уже зашифрованные не трогаем. */
+async function encodePersisted(value: any): Promise<any> {
+  const out = cloneJson(value)
+  const accounts = out?.state?.accounts
+  if (!Array.isArray(accounts)) return out
+  for (const acc of accounts) {
+    if (typeof acc?.password !== 'string' || !acc.password) continue
+    if (acc.password.startsWith(SECURE_PREFIX)) continue
+    const enc = await encryptForDisk(acc.password)
+    if (enc) acc.password = enc
+  }
+  return out
+}
+
+/** Значение из localStorage: шифрованные пароли расшифровываем. */
+async function decodePersisted(value: any): Promise<any> {
+  const out = cloneJson(value)
+  const accounts = out?.state?.accounts
+  if (!Array.isArray(accounts)) return out
+  for (const acc of accounts) {
+    if (typeof acc?.password !== 'string' || !acc.password) continue
+    if (!acc.password.startsWith(SECURE_PREFIX)) continue
+    const plain = await decryptFromDisk(acc.password)
+    if (plain !== null) acc.password = plain
+    else delete acc.password // войти заново, но не падать
+  }
+  return out
+}
+
 export const useAccountsStore = createWithEqualityFn<AccountsStore>()(
   persist(
     subscribeWithSelector(
@@ -380,10 +457,23 @@ export const useAccountsStore = createWithEqualityFn<AccountsStore>()(
       storage: {
         getItem: async (name) => {
           const item = localStorage.getItem(name)
-          return item ? JSON.parse(item) : null
+          if (!item) return null
+          const parsed = JSON.parse(item)
+          const inMemory = await decodePersisted(parsed)
+          // Миграция старой записи: plaintext-пароль сразу переписываем
+          // в зашифрованном виде, не дожидаясь следующего изменения store.
+          try {
+            const forDisk = await encodePersisted(parsed)
+            const encoded = JSON.stringify(forDisk)
+            if (encoded !== item) localStorage.setItem(name, encoded)
+          } catch {
+            // не смогли переписать — вернём хотя бы рабочее состояние
+          }
+          return inMemory
         },
         setItem: async (name, value) => {
-          localStorage.setItem(name, JSON.stringify(value))
+          const forDisk = await encodePersisted(value)
+          localStorage.setItem(name, JSON.stringify(forDisk))
         },
         removeItem: async (name) => {
           localStorage.removeItem(name)

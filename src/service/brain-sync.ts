@@ -49,6 +49,11 @@ export interface BrainEvent {
   action: BrainAction
   position_sec: number
 
+  // Подсказка для мозга: артист/жанр трека из локальной библиотеки.
+  // Старые отправители могут не слать — мозг резолвит track_id по БД.
+  artist_name?: string
+  genre?: string
+
   // Additive recommendation telemetry. Older senders can omit every field.
   event_id?: string
   play_id?: string

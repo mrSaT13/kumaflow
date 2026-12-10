@@ -1,4 +1,9 @@
 import axios from 'axios'
+import {
+  secureStorageGet,
+  secureStorageRemove,
+  secureStorageSet,
+} from './secure-persist'
 
 const LISTENBRAINZ_API = 'https://api.listenbrainz.org/1'
 const LISTENBRAINZ_OAUTH_URL = 'https://listenbrainz.org/profile/login/'
@@ -24,19 +29,19 @@ class ListenBrainzService {
   private userName: string | null = null
   private initialized = false
 
-  // Инициализация при загрузке
-  init() {
+  // Инициализация при загрузке. Старый plaintext-токен мигрирует в шифр.
+  async init(): Promise<void> {
     if (this.initialized) return
-    
-    const storedToken = localStorage.getItem('listenbrainz_token')
+
+    const storedToken = await secureStorageGet('listenbrainz_token')
     const storedUserName = localStorage.getItem('listenbrainz_username')
-    
+
     if (storedToken) {
       this.token = storedToken
       this.userName = storedUserName
       console.log('[ListenBrainz] Initialized with stored token')
     }
-    
+
     this.initialized = true
   }
 
@@ -52,7 +57,7 @@ class ListenBrainzService {
       this.userName = userName
       localStorage.setItem('listenbrainz_username', userName)
     }
-    localStorage.setItem('listenbrainz_token', token)
+    void secureStorageSet('listenbrainz_token', token)
     console.log('[ListenBrainz] Token set successfully')
   }
 
@@ -60,7 +65,7 @@ class ListenBrainzService {
   clearToken() {
     this.token = null
     this.userName = null
-    localStorage.removeItem('listenbrainz_token')
+    secureStorageRemove('listenbrainz_token')
     localStorage.removeItem('listenbrainz_username')
     console.log('[ListenBrainz] Token cleared')
   }

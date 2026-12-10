@@ -116,13 +116,30 @@ class YandexAuth:
 
 
 async def main():
-    """Основная функция"""
-    if len(sys.argv) < 3:
+    """Точка входа. Учётные данные — JSON из stdin (argv оставлен для
+    ручного запуска, но пароль в командной строке виден в списке процессов)."""
+    login = ''
+    password = ''
+    raw = ''
+    try:
+        raw = sys.stdin.read()
+    except Exception:
+        raw = ''
+    if raw.strip():
+        try:
+            data = json.loads(raw)
+            login = str(data.get('login') or '')
+            password = str(data.get('password') or '')
+        except Exception:
+            pass
+    if not login and len(sys.argv) > 1:
+        login = sys.argv[1]
+    if not password and len(sys.argv) > 2:
+        password = sys.argv[2]
+
+    if not login or not password:
         print(json.dumps({'error': 'Login and password required'}))
         sys.exit(1)
-    
-    login = sys.argv[1]
-    password = sys.argv[2]
     
     try:
         async with YandexAuth() as auth:

@@ -658,6 +658,8 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                 })
                 queueBrainEvent({
                   track_id: currentSong.id,
+                  artist_name: currentSong.artist || undefined,
+                  genre: currentSong.genre || undefined,
                   action: 'skip',
                   position_sec: Math.floor(currentTime),
                   end_position_sec: currentTime,
@@ -669,6 +671,8 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                 if (currentTime < 30) {
                   queueBrainEvent({
                     track_id: currentSong.id,
+                    artist_name: currentSong.artist || undefined,
+                    genre: currentSong.genre || undefined,
                     action: 'abandon',
                     position_sec: Math.floor(currentTime),
                     end_position_sec: currentTime,
@@ -902,6 +906,8 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                   : currentSong?.duration || undefined
                 queueBrainEvent({
                   track_id: id,
+                  artist_name: currentSong?.artist || undefined,
+                  genre: currentSong?.genre || undefined,
                   action: 'like',
                   position_sec: Math.floor(currentTime),
                   end_position_sec: currentTime,
@@ -1211,6 +1217,8 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                 })
                 queueBrainEvent({
                   track_id: currentSong.id,
+                  artist_name: currentSong.artist || undefined,
+                  genre: currentSong.genre || undefined,
                   action: 'complete',
                   position_sec: Math.floor(currentSong.duration || audioDuration || 0),
                   end_position_sec: currentTime || audioDuration,
@@ -1256,6 +1264,8 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
                   const replayAudio = get().playerState.audioPlayerRef
                   queueBrainEvent({
                     track_id: currentSong.id,
+                    artist_name: currentSong.artist || undefined,
+                    genre: currentSong.genre || undefined,
                     action: 'replay',
                     position_sec: 0,
                     end_position_sec: replayAudio && Number.isFinite(replayAudio.currentTime)

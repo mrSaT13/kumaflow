@@ -15,7 +15,7 @@ interface ListenBrainzStore {
   setToken: (token: string, userName?: string) => void
   clearToken: () => void
   validateToken: () => Promise<boolean>
-  initialize: () => void
+  initialize: () => Promise<void>
 }
 
 export const useListenBrainzStore = createWithEqualityFn<ListenBrainzStore>()(
@@ -65,8 +65,8 @@ export const useListenBrainzStore = createWithEqualityFn<ListenBrainzStore>()(
             return isValid
           },
 
-          initialize: () => {
-            listenBrainzApi.init()
+          initialize: async () => {
+            await listenBrainzApi.init()
             const token = listenBrainzApi.getToken()
             const userName = listenBrainzApi.getUserName()
             

@@ -59,7 +59,16 @@ export function setupEvents(window: BrowserWindow | null) {
   })
 
   window.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    // Открываем только безопасные схемы. Без этого XSS/метаданные могли
+    // запустить file:// или зарегистрированный кастомный протокол.
+    try {
+      const u = new URL(details.url)
+      if (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'mailto:') {
+        shell.openExternal(details.url)
+      }
+    } catch {
+      // битый URL — молча игнорируем
+    }
     return { action: 'deny' }
   })
 

@@ -1,5 +1,5 @@
 import { electronApp, optimizer, platform } from '@electron-toolkit/utils'
-import { app, ipcMain, protocol } from 'electron'
+import { app, ipcMain, protocol, safeStorage } from 'electron'
 import { createAppMenu } from './core/menu'
 import { initAutoUpdater } from './core/updater'
 import { createWindow, mainWindow, sendToRenderer } from './window'
@@ -428,7 +428,17 @@ if (!instanceLock) {
         const scriptPath = join(app.getAppPath(), 'electron/main/yandex-auth.py')
         console.log('[YandexAuth] Script path:', scriptPath)
         
-        const python = spawn('python3', [scriptPath, login, password])
+        // Пароль передаём через stdin, а не аргументом командной строки:
+        // argv виден в списке процессов/логах системы.
+        const python = spawn('python3', [scriptPath], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+        })
+        try {
+          python.stdin.write(JSON.stringify({ login, password }))
+          python.stdin.end()
+        } catch (err) {
+          console.error('[YandexAuth] stdin write failed:', err)
+        }
         
         let output = ''
         let error = ''
@@ -511,17 +521,64 @@ if (!instanceLock) {
       })
     })
 
+    // Шифрование секретов в localStorage системным ключом (DPAPI/Keychain).
+    // Renderer сам решает, что шифровать; ключ наружу не отдаём.
+    ipcMain.handle('secure-store:available', () => {
+      try {
+        return safeStorage.isEncryptionAvailable()
+      } catch {
+        return false
+      }
+    })
+
+    ipcMain.handle('secure-store:encrypt', (_, plain: string) => {
+      try {
+        if (!plain || !safeStorage.isEncryptionAvailable()) return { ok: false }
+        return {
+          ok: true,
+          value: safeStorage.encryptString(String(plain)).toString('base64'),
+        }
+      } catch (err) {
+        console.error('[SecureStore] encrypt failed:', err)
+        return { ok: false }
+      }
+    })
+
+    ipcMain.handle('secure-store:decrypt', (_, payload: string) => {
+      try {
+        if (!payload) return { ok: false }
+        return {
+          ok: true,
+          value: safeStorage.decryptString(Buffer.from(String(payload), 'base64')),
+        }
+      } catch (err) {
+        console.error('[SecureStore] decrypt failed:', err)
+        return { ok: false }
+      }
+    })
+
     // External fetch proxy (for CORS)
     ipcMain.handle('fetch-external', async (_, { url }) => {
-      console.log('[ExternalFetch] Fetching:', url)
+      let parsed: URL
+      try {
+        parsed = new URL(String(url))
+      } catch {
+        throw new Error('fetch-external: invalid URL')
+      }
+      // Только http(s): file:, data:, ftp: и кастомные схемы не должны
+      // попадать в main-процесс даже при XSS в рендерере.
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error(`fetch-external: protocol not allowed (${parsed.protocol})`)
+      }
+      console.log('[ExternalFetch] Fetching:', parsed.toString())
 
       return new Promise((resolve, reject) => {
         const https = require('https')
         const http = require('http')
 
-        const lib = url.startsWith('https') ? https : http
+        const lib = parsed.protocol === 'https:' ? https : http
 
-        const req = lib.get(url, {
+        const req = lib.get(parsed.toString(), {
           headers: {
             'Accept-Encoding': 'gzip, deflate',
           },
@@ -589,14 +646,23 @@ if (!instanceLock) {
 
     // Last.fm Scrobble IPC (для обхода CORS)
     ipcMain.handle('lastfm-scrobble', async (_, { url, method, body }) => {
-      console.log('[Last.fm IPC] Scrobbling:', url.substring(0, 80) + '...')
+      let parsed: URL
+      try {
+        parsed = new URL(String(url))
+      } catch {
+        throw new Error('lastfm-scrobble: invalid URL')
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error(`lastfm-scrobble: protocol not allowed (${parsed.protocol})`)
+      }
+      console.log('[Last.fm IPC] Scrobbling:', parsed.toString().substring(0, 80) + '...')
       console.log('[Last.fm IPC] Body:', body?.substring(0, 150) + '...')
 
       return new Promise((resolve, reject) => {
         const https = require('https')
         const http = require('http')
 
-        const lib = url.startsWith('https') ? https : http
+        const lib = parsed.protocol === 'https:' ? https : http
 
         // Last.fm требует POST с body
         const options = {
@@ -607,7 +673,7 @@ if (!instanceLock) {
           },
         }
 
-        const req = lib.request(url, options, (res: any) => {
+        const req = lib.request(parsed.toString(), options, (res: any) => {
           let data = ''
 
           res.on('data', (chunk: string) => {

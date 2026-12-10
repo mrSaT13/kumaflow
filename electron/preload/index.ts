@@ -87,6 +87,12 @@ const api: IKumaFlowAPI = {
     ipcRenderer.invoke(IpcChannels.AudiobookshelfRequest, { url, method, body, apiKey }),
   // External fetch proxy (for CORS)
   fetchExternal: (url) => ipcRenderer.invoke('fetch-external', { url }),
+  // Системное шифрование секретов (safeStorage в main-процессе)
+  secureStore: {
+    available: () => ipcRenderer.invoke('secure-store:available'),
+    encrypt: (plain: string) => ipcRenderer.invoke('secure-store:encrypt', plain),
+    decrypt: (payload: string) => ipcRenderer.invoke('secure-store:decrypt', payload),
+  },
   // Tray menu events
   onOpenSearch: (callback) => {
     ipcRenderer.on('open-search', () => callback())

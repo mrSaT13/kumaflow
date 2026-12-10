@@ -38,7 +38,8 @@ export function createWindow(): void {
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
       sandbox: false,
-      devTools: true,  // Включаем DevTools для отладки
+      // DevTools только в dev или по явному флагу поддержки.
+      devTools: is.dev || process.env.KUMAFLOW_DEVTOOLS === '1',
     },
   })
 
