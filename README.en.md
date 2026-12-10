@@ -61,13 +61,22 @@ Without the brain the player runs entirely on local ML. With the brain, My Wave 
 - **Two sources:** 🧠 Brain (when connected and selected) → local ML as a fallback. Switch: Settings → Brain → `brain / local` mode
 - **Wave pills (presets):** activity, character, mood, language. The catalog and shared settings come from the brain (`/api/wave/options`, `/api/wave/settings`); a manual choice always wins over the automatic one
 - **"Apply after current track":** pills are saved immediately but take effect after the current track ends naturally
-- **Handoff between devices:** live queue + `position_sec`. The "Continue from …" panel on the wave card hover picks up the queue from a phone or another PC at the same second
+- **Handoff between devices:** live queue + `position_sec` (details in [Synchronization between devices](#-synchronization-between-devices))
 - **KumaWave V1 / V2 / V3:** a static blob, SVG genre effects and a live WebGL shader (plasma, cycling shapes, rays). Switch: Settings → Appearance
 - **Vibe Similarity (local):** analyses recent tracks → average "vibe" (BPM, energy, danceability, valence) → similar tracks + ban filter + smooth transitions
 - **Smart Auto-DJ 2.0:** time-of-day context, vibe filtering, no-repeat history, ban list
 - **Dislikes:** a disliked track is excluded from the wave, while banning an artist applies everywhere — radio, recommendations, Auto-DJ and the live queue
 - **Seed reset** also clears the seed on the server (`DELETE /api/wave/seed`), so "In the style of …" no longer sticks
 - **HTTP 429:** a shared gate — `Retry-After` or exponential backoff; wave requests are serialized and redundant recomputations never reach the server
+
+### 🔄 Synchronization between devices
+
+- One account — one session: start a wave on a PC and continue on a phone from the same second, and the other way around
+- Every device publishes its live slot (`POST /api/wave/publish`): queue, current track, `position_sec`, pause state, `is_wave`, playlist name, pills and radio seed. Publishing happens on play/pause/seek/track change with a 5-second throttle
+- **"Continue from …"** on the wave card hover: the player polls `/api/me/devices` every 30 seconds, hides its own slot and shows what other devices are playing
+- Resuming restores the track, position, queue tail, playlist name, `is_wave`, pills and seed — the wave stays a wave instead of turning into "My collection"
+- A position shorter than 5 seconds is not applied; expired slots (10-minute TTL) are not offered
+- Device names are set in the brain web UI and shown in the selector; without the brain there is no sync
 
 ### 📚 Library and collection
 
