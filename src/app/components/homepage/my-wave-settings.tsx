@@ -24,10 +24,15 @@ import type { WaveSource } from '@/service/wave-identity'
 
 export function getWaveSource(): WaveSource {
   try {
-    return localStorage.getItem(WAVE_SOURCE_KEY) === 'brain' ? 'brain' : 'local'
+    const saved = localStorage.getItem(WAVE_SOURCE_KEY)
+    if (saved === 'brain' || saved === 'local') return saved
   } catch {
-    return 'local'
+    /* ignore */
   }
+  // Ключа ещё нет (старая установка / источник не выбирали). Если KFB
+  // настроен и включён — он и должен быть источником по умолчанию, иначе
+  // старт волны молча уходит в локальный ML, хотя в настройках выбрано «KFB».
+  return isBrainActive() ? 'brain' : 'local'
 }
 
 function hasCurrentTrack(): boolean {
@@ -363,6 +368,17 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
     console.log('Saving My Wave settings:', settings, 'source:', waveSource)
   }
 
+  // Источник сохраняем сразу: иначе выбор «KFB» живёт только в состоянии
+  // модалки, а старт волны читает localStorage и уходит в локальный ML.
+  const selectSource = (next: WaveSource) => {
+    setSource(next)
+    try {
+      localStorage.setItem(WAVE_SOURCE_KEY, next)
+    } catch {
+      /* ignore */
+    }
+  }
+
   const handleSave = async () => {
     const settings = { activity, characteristic, mood, language }
     const hint = [activity, characteristic, mood, language].filter(Boolean).map(waveLabel).join(' • ')
@@ -384,11 +400,11 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
     }
 
     if (source === 'brain' && !isBrainActive()) {
-      toast.warning('Мозг не подключен — сыграет локальная Волна. Включи мозг в Настройки → Внешние API.', {
+      toast.warning('KFB не подключен — сыграет локальная Волна. Включи KFB в Настройки → Внешние API.', {
         autoClose: 4000,
       })
     } else {
-      toast.success(hint ? `Волна (${source === 'brain' ? 'Мозг' : 'локально'}): ${hint}` : 'Настройки сохранены!', {
+      toast.success(hint ? `Волна (${source === 'brain' ? 'KFB' : 'локально'}): ${hint}` : 'Настройки сохранены!', {
         autoClose: 1500,
       })
     }
@@ -403,6 +419,16 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
     setCharacteristic('')
     setMood('')
     setLanguage('')
+    // Сброс должен дойти и до localStorage: иначе UI показывает пусто,
+    // а генератор продолжает читать старые пилюли из my-wave-settings.
+    try {
+      localStorage.setItem(
+        WAVE_SETTINGS_KEY,
+        JSON.stringify({ activity: '', characteristic: '', mood: '', language: '' }),
+      )
+    } catch {
+      /* ignore */
+    }
     // Сброс общих пилюль и на сервере (PUT {} — сброс для всех устройств)
     if (isBrainActive()) {
       waveSettingsPut({ activity: '', characteristic: '', mood: '', language: '' }).catch(() => undefined)
@@ -542,25 +568,25 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
           <div className="language-buttons">
             <button
               className={`language-button ${source === 'local' ? 'active' : ''}`}
-              onClick={() => setSource('local')}
+              onClick={() => selectSource('local')}
             >
               <MonitorSmartphone className="w-4 h-4" />
               Локальный
             </button>
             <button
               className={`language-button ${source === 'brain' ? 'active' : ''}`}
-              onClick={() => setSource('brain')}
+              onClick={() => selectSource('brain')}
             >
               <Cpu className="w-4 h-4" />
-              Мозг
+              KFB
             </button>
           </div>
           <p style={{ fontSize: 12, color: brainOn ? '#16a34a' : '#999', marginTop: 8 }}>
             {serverSyncing ? (
               <span className="inline-flex items-center gap-1">
-                <Loader2 className="w-3 h-3 animate-spin" /> Синхронизация с мозгом…
+                <Loader2 className="w-3 h-3 animate-spin" /> Синхронизация с KFB…
               </span>
-            ) : brainOn ? '● Мозг подключен (настройки общие с сервером)' : '○ Мозг выключен — будет играть локальная Волна (мозг включается в Настройки → Внешние API)'}
+            ) : brainOn ? '● KFB подключен (настройки общие с сервером)' : '○ KFB выключен — будет играть локальная Волна (KFB включается в Настройки → Внешние API)'}
           </p>
         </div>
 

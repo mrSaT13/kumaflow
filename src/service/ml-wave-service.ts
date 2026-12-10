@@ -13,6 +13,105 @@ import { trackScorer } from '@/service/track-scorer'
 import type { ScoringContext } from '@/service/track-scorer'
 import type { ISong } from '@/types/responses/song'
 
+type WaveFeatures = ReturnType<typeof analyzeTrack>
+
+/**
+ * Единый фильтр занятия для локальной волны.
+ *
+ * Раньше здесь были только wakeup/commute/work/workout/sleep, а каталог KFB
+ * уже отдаёт study/walk/party/rest. Для `party` условие вообще не срабатывало
+ * (`okAct` оставался true), поэтому «Вечеринка» звучала как «без пилюли».
+ */
+function activityMatches(
+  activity: string,
+  features: WaveFeatures,
+  genreRaw: string,
+): boolean {
+  if (!activity) return true
+  const genre = (genreRaw || '').toLowerCase()
+  const energy = features.energy ?? 0
+  const bpm = features.bpm ?? 0
+  const dance = features.danceability ?? 0
+  const instrumental = features.instrumentalness ?? 0
+
+  switch (activity) {
+    case 'wakeup':
+      return (
+        (energy >= 0.3 && energy <= 0.75) ||
+        genre.includes('pop') ||
+        genre.includes('acoustic') ||
+        genre.includes('indie')
+      )
+    case 'commute':
+      return (
+        energy >= 0.5 ||
+        genre.includes('rock') ||
+        genre.includes('electronic') ||
+        genre.includes('pop') ||
+        genre.includes('hip')
+      )
+    case 'work':
+      return (
+        energy <= 0.65 ||
+        genre.includes('classical') ||
+        genre.includes('jazz') ||
+        genre.includes('ambient') ||
+        genre.includes('lo-fi') ||
+        genre.includes('lofi') ||
+        genre.includes('chill')
+      )
+    case 'study':
+      return (
+        energy <= 0.65 ||
+        instrumental >= 0.5 ||
+        genre.includes('classical') ||
+        genre.includes('jazz') ||
+        genre.includes('ambient') ||
+        genre.includes('lo-fi') ||
+        genre.includes('lofi') ||
+        genre.includes('chill')
+      )
+    case 'workout':
+      return energy >= 0.65 || bpm >= 120
+    case 'walk':
+      return (
+        (energy >= 0.4 && energy <= 0.75) ||
+        genre.includes('pop') ||
+        genre.includes('indie') ||
+        genre.includes('rock') ||
+        genre.includes('folk')
+      )
+    case 'party':
+      return (
+        energy >= 0.65 ||
+        dance >= 0.6 ||
+        bpm >= 115 ||
+        genre.includes('dance') ||
+        genre.includes('electronic') ||
+        genre.includes('disco') ||
+        genre.includes('funk') ||
+        genre.includes('house') ||
+        genre.includes('pop') ||
+        genre.includes('hip')
+      )
+    case 'rest':
+      return (
+        energy <= 0.55 ||
+        genre.includes('ambient') ||
+        genre.includes('acoustic') ||
+        genre.includes('jazz') ||
+        genre.includes('classical') ||
+        genre.includes('chill') ||
+        genre.includes('lofi') ||
+        genre.includes('lo-fi')
+      )
+    case 'sleep':
+      return energy <= 0.5 && bpm <= 120
+    default:
+      return true
+  }
+}
+
 export interface MLWavePlaylist {
   songs: ISong[]
   source:
@@ -29,7 +128,17 @@ export interface MLWavePlaylist {
 }
 
 export interface MyWaveSettings {
-  activity?: 'wakeup' | 'commute' | 'work' | 'workout' | 'sleep' | ''
+  activity?:
+    | 'wakeup'
+    | 'commute'
+    | 'work'
+    | 'study'
+    | 'workout'
+    | 'walk'
+    | 'party'
+    | 'rest'
+    | 'sleep'
+    | ''
   characteristic?: 'favorite' | 'unfamiliar' | 'popular' | ''
   mood?: 'energetic' | 'happy' | 'calm' | 'sad' | ''
   language?: 'russian' | 'foreign' | 'instrumental' | ''
@@ -323,6 +432,9 @@ export async function generateMyWavePlaylist(
   const myWaveSettings: MyWaveSettings = settings || JSON.parse(localStorage.getItem('my-wave-settings') || '{}')
   
   console.log('[MyWave] Using settings:', myWaveSettings)
+
+  // «Незнакомое» не может начинаться с лайков — иначе режим сам себя отменяет.
+  const isUnfamiliar = myWaveSettings?.characteristic === 'unfamiliar'
   
   // Создаем ключ кэша на основе настроек
   const hasSettings = myWaveSettings && Object.keys(myWaveSettings).length > 0
@@ -405,7 +517,7 @@ export async function generateMyWavePlaylist(
     const { analyzeTrack } = await import('./vibe-similarity')
     
     // ПРИОРИТЕТ: Артисты "relax/asmr" для calm/sleep (объявляем ДО filter)
-    const isCalmMode = myWaveSettings.mood === 'calm' || myWaveSettings.activity === 'sleep'
+    const isCalmMode = myWaveSettings.mood === 'calm' || myWaveSettings.activity === 'sleep' || myWaveSettings.activity === 'rest'
     const relaxArtists = ['relax', 'asmr', 'meditation', 'sleep', 'calm']
     const cyr = /[а-яёА-ЯЁ]/
     
@@ -477,11 +589,7 @@ export async function generateMyWavePlaylist(
         else if (mood === 'happy') okMood = (features as any).valence === undefined || (features as any).valence >= 0.5 || g.includes('disco') || g.includes('funk') || g.includes('pop') || g.includes('dance')
         else if (mood === 'calm') okMood = features.energy <= 0.6
         else if (mood === 'sad') okMood = ((features as any).valence !== undefined ? (features as any).valence <= 0.45 : true) || g.includes('blues') || g.includes('folk') || g.includes('ballad')
-        if (activity === 'wakeup') okAct = features.energy >= 0.3 && features.energy <= 0.75 || g.includes('pop') || g.includes('acoustic') || g.includes('indie')
-        else if (activity === 'commute') okAct = features.energy >= 0.5 || g.includes('rock') || g.includes('electronic') || g.includes('pop') || g.includes('hip')
-        else if (activity === 'work') okAct = features.energy <= 0.65 || g.includes('classical') || g.includes('jazz') || g.includes('ambient') || g.includes('lo-fi') || g.includes('lofi') || g.includes('chill')
-        else if (activity === 'workout') okAct = features.energy >= 0.65 || (features.bpm || 0) >= 120
-        else if (activity === 'sleep') okAct = features.energy <= 0.5 && (features.bpm || 0) <= 120
+        okAct = activityMatches(activity, features, g)
         void m
         return okMood && okAct
       })
@@ -518,7 +626,7 @@ export async function generateMyWavePlaylist(
   }
 
   // 2. Если настроек нет или мало треков - берем случайные лайкнутые
-  if (songs.length === 0 && likedSongIds.length > 0) {
+  if (songs.length === 0 && likedSongIds.length > 0 && !isUnfamiliar) {
     const shuffledLiked = [...likedSongIds].sort(() => Math.random() - 0.5)
     const likedSongs = await Promise.all(
       shuffledLiked.slice(0, Math.min(10, likedSongIds.length)).map(id => subsonic.songs.getSong(id).catch(() => null))
@@ -529,6 +637,34 @@ export async function generateMyWavePlaylist(
         usedSongIds.add(song.id)
       }
     })
+  }
+
+  // «Незнакомое»: семена — случайные треки библиотеки, которых нет в истории,
+  // лайках и звёздах. Старый fallback подмешивал 10 liked-треков и возвращал
+  // ровно тех же артистов, которых пользователь просил не играть.
+  if (songs.length === 0 && isUnfamiliar) {
+    const randomPool = await getRandomSongs(200)
+    const liked = new Set(likedSongIds)
+    const unknown = randomPool.filter((song) => {
+      if (liked.has(song.id) || (song as { starred?: unknown }).starred) return false
+      const rating = ratings[song.id]
+      if (rating && ((rating.playCount || 0) > 0 || rating.lastPlayed || rating.like === true)) {
+        return false
+      }
+      if (isBannedArtist(song)) return false
+      if (!song.genre) return false
+      return activityMatches(myWaveSettings?.activity || '', analyzeTrack(song), song.genre)
+    })
+    unknown.slice(0, 10).forEach((song) => {
+      if (!usedSongIds.has(song.id)) {
+        songs.push(song)
+        usedSongIds.add(song.id)
+      }
+    })
+    if (songs.length > 0) {
+      vibeSeedTracks = songs.slice(0, Math.min(5, songs.length))
+    }
+    console.log(`[MyWave] Unfamiliar seed pool: ${unknown.length}/${randomPool.length}`)
   }
 
   // 2. VIBE SIMILARITY: Находим треки похожие на лайкнутые по аудио-признакам
@@ -555,7 +691,7 @@ export async function generateMyWavePlaylist(
         }
         
         // ПРИОРИТЕТ: Артисты "relax/asmr" для calm/sleep
-        const isCalmMode2 = myWaveSettings.mood === 'calm' || myWaveSettings.activity === 'sleep'
+        const isCalmMode2 = myWaveSettings.mood === 'calm' || myWaveSettings.activity === 'sleep' || myWaveSettings.activity === 'rest'
         const relaxArtists = ['relax', 'asmr', 'meditation', 'sleep', 'calm']
         const cyr2 = /[а-яёА-ЯЁ]/
         
@@ -600,16 +736,8 @@ export async function generateMyWavePlaylist(
           }
         }
         if (mood2 === 'sad' && !(((features as any).valence !== undefined ? (features as any).valence <= 0.45 : true) || g2.includes('blues') || g2.includes('folk'))) return false
-        if (act2 === 'wakeup' && !(features.energy >= 0.3 && features.energy <= 0.75 || g2.includes('pop') || g2.includes('acoustic') || g2.includes('indie'))) return false
-        if (act2 === 'commute' && !(features.energy >= 0.5 || g2.includes('rock') || g2.includes('electronic') || g2.includes('pop'))) return false
-        if (act2 === 'work' && !(features.energy <= 0.65 || g2.includes('classical') || g2.includes('jazz') || g2.includes('ambient') || g2.includes('lo-fi') || g2.includes('lofi'))) return false
-        if (act2 === 'workout' && !(features.energy >= 0.65 || (features.bpm || 0) >= 120)) return false
-        if (act2 === 'sleep') {
-          if (features.energy > 0.5 || features.bpm > 120) {  // Было 0.4 и 110
-            return false
-          }
-        }
-        
+        if (act2 && !activityMatches(act2, features, g2)) return false
+
         return true
       })
       
@@ -645,7 +773,7 @@ export async function generateMyWavePlaylist(
     }
 
     // Сортируем: СНАЧАЛА relax/asmr артисты!
-    if (myWaveSettings?.mood === 'calm' || myWaveSettings?.activity === 'sleep') {
+    if (myWaveSettings?.mood === 'calm' || myWaveSettings?.activity === 'sleep' || myWaveSettings?.activity === 'rest') {
       const relaxArtists = ['relax', 'asmr', 'meditation', 'sleep', 'calm']
       allSongsForVibe.sort((a, b) => {
         const aArtist = (a.artist || '').toLowerCase()
@@ -760,7 +888,7 @@ export async function generateMyWavePlaylist(
     energy: analyzeTrack(song).energy,
   }))
 
-  if (myWaveSettings?.mood === 'calm' || myWaveSettings?.activity === 'sleep') {
+  if (myWaveSettings?.mood === 'calm' || myWaveSettings?.activity === 'sleep' || myWaveSettings?.activity === 'rest') {
     // Calm/Sleep: DESCENDING (0.6→0.2) — постепенно успокаиваем
     orchestratedPlaylist = [...tracksWithFeatures]
       .sort((a, b) => b.energy - a.energy)  // От высокой энергии к низкой
@@ -792,6 +920,15 @@ export async function generateMyWavePlaylist(
     ].slice(0, limit)
 
     console.log('[MyWave] 💼 Using PEAK energy curve (work)')
+  } else if (myWaveSettings?.activity === 'party') {
+    // Party: без «успокоения» в конце — вечеринка не должна заканчиваться
+    // колыбельной. Держим самые энергичные/танцевальные треки впереди.
+    orchestratedPlaylist = [...tracksWithFeatures]
+      .sort((a, b) => b.energy - a.energy)
+      .slice(0, limit)
+      .map((t) => t.song)
+
+    console.log('[MyWave] 🎉 Using HIGH-ENERGY curve (party)')
   } else {
     // Default: оркестратор с нарастанием энергии
     orchestratedPlaylist = orchestratePlaylist(songs, {

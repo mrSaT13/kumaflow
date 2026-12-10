@@ -1170,7 +1170,7 @@ export default function NewArtistPage() {
             const extra = brain.similarArtists.length
               ? ` · +${brain.similarArtists.length} похожих`
               : ''
-            toast.success(`Мозг: ${name}${extra}`, { autoClose: 2500 })
+            toast.success(`KFB: ${name}${extra}`, { autoClose: 2500 })
             return
           }
         }
@@ -1213,7 +1213,7 @@ export default function NewArtistPage() {
         const songs = loaded.filter((s): s is ISong => !!s)
         if (songs.length > 0) {
           const name = applyWaveSeed('track', song.title, songs)
-          toast.success(`Мозг: ${name}`, { autoClose: 2500 })
+          toast.success(`KFB: ${name}`, { autoClose: 2500 })
           return
         }
       }

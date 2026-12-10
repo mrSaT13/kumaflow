@@ -22,6 +22,7 @@ import { generateMLRecommendations } from './ml-wave-service'
 import { tryBrainAutoDJ } from './brain-autodj'
 import { readLocalWaveSettings } from './wave-settings-local'
 import { isArtistBanned } from './ban-filter'
+import { isBrainActive } from '@/store/brain.store'
 import { useMLStore } from '@/store/ml.store'
 import type { ISong } from '@/types/responses/song'
 import type { GenerationSource, BrainSkipReason } from '@/types/generation'
@@ -120,50 +121,77 @@ export async function generateSmartAutoDJ(
   const poolByExternalId = new Map<string, ISong>()
   for (const s of [...songlist]) poolByExternalId.set(s.id, s)
 
-  let brainSongs: ISong[] = []
   let brainReason: BrainSkipReason | null = null
-  let brainPartial = 0
 
-  const brain = await tryBrainAutoDJ({
-    queue: songlist,
-    current: currentSong,
-    count,
-    poolByExternalId,
-    remainingAfterCurrent,
-    // Пилюли волны (настроение/занятие/характер/язык). Без них автопродление
-    // спрашивало мозг вообще без контекста: мозг отдавал «просто микс», и
-    // выбранное настроение было слышно только в первой пачке, а дальше
-    // волна скатывалась в обычную. Общие пилюли живут на сервере, но
-    // локальный выбор (my-wave-settings) тоже надо передать.
-    waveSettings: readLocalWaveSettings(),
-  })
-  // reason заполняется всегда: null — мозг дал треки, иначе — почему не дал.
-  brainReason = brain.reason
+  // KFB включён и выбран источником — он единственный источник догонки.
+  // Локальный ML сюда не допускаем: он строится вокруг preferredArtists/
+  // preferredGenres и именно он возвращал одних и тех же артистов, даже
+  // когда в настройках выбран KFB. Недобор KFB лучше добить следующим
+  // запросом к KFB, а не «любимым» локальным.
+  // Ключ my-wave-source читаем напрямую: сервис не должен зависеть от
+  // React-компонента настроек. Нет ключа = как getWaveSource(): KFB, если он
+  // настроен; явный 'local' = локальный AutoDJ.
+  const sourcePreference = (() => {
+    try {
+      return localStorage.getItem('my-wave-source')
+    } catch {
+      return null
+    }
+  })()
+  const brainEnabled = isBrainActive() && sourcePreference !== 'local'
 
-  if (brain.fromBrain && brain.songs.length > 0) {
-    const { profile } = useMLStore.getState()
-    const bannedArtists = profile.bannedArtists || []
-    const fresh = brain.songs.filter(s => !isArtistBanned(s.artistId, s.artist, bannedArtists))
-    brainSongs = fresh
+  // KFB выключен / выбран локальный — не дёргаем сервер зря.
+  const brain = brainEnabled
+    ? await tryBrainAutoDJ({
+        queue: songlist,
+        current: currentSong,
+        count,
+        poolByExternalId,
+        remainingAfterCurrent,
+        // Пилюли волны (настроение/занятие/характер/язык). Без них автопродление
+        // спрашивало мозг вообще без контекста: мозг отдавал «просто микс», и
+        // выбранное настроение было слышно только в первой пачке, а дальше
+        // волна скатывалась в обычную. Общие пилюли живут на сервере, но
+        // локальный выбор (my-wave-settings) тоже надо передать.
+        waveSettings: readLocalWaveSettings() as Record<string, unknown>,
+      })
+    : null
+  // reason заполняется всегда: null — KFB дал треки, иначе — почему не дал.
+  brainReason = brain?.reason ?? 'mode-local'
 
-    // Мозга хватило на всю пачку — отдаём как есть.
-    if (fresh.length >= count) {
-      console.log(`[SmartAutoDJ] 🧠 Brain authoritative: ${fresh.length} tracks, local ML skipped`)
-      const picks = fresh.slice(0, count)
-      return {
-        songs: picks,
-        candidateCount: picks.length,
-        addedCount: picks.length,
-        avgEnergy: avgOf(picks, 'energy'),
-        avgBpm: avgOf(picks, 'bpm'),
-        source: 'brain',
-        brainReason: null,
+  if (brainEnabled) {
+    if (brain && brain.fromBrain && brain.songs.length > 0) {
+      const { profile } = useMLStore.getState()
+      const bannedArtists = profile.bannedArtists || []
+      const fresh = brain.songs.filter((s) => !isArtistBanned(s.artistId, s.artist, bannedArtists))
+      if (fresh.length > 0) {
+        const picks = fresh.slice(0, count)
+        console.log(
+          `[SmartAutoDJ] 🧠 KFB authoritative${picks.length < count ? ` (partial ${picks.length}/${count})` : ''}: local ML skipped`,
+        )
+        return {
+          songs: picks,
+          candidateCount: picks.length,
+          addedCount: picks.length,
+          avgEnergy: avgOf(picks, 'energy'),
+          avgBpm: avgOf(picks, 'bpm'),
+          source: 'brain',
+          brainReason: null,
+        }
       }
     }
-
-    // Мозг дал меньше, чем просили — локальный ML докладывает хвост.
-    console.log(`[SmartAutoDJ] 🧠 Brain partial: ${fresh.length}/${count}, topping up locally`)
-    brainPartial = fresh.length
+    console.log(
+      `[SmartAutoDJ] 🧠 KFB enabled but returned no usable tracks (${brainReason ?? 'unknown'}), local ML disabled`,
+    )
+    return {
+      songs: [],
+      candidateCount: 0,
+      addedCount: 0,
+      avgEnergy: 0,
+      avgBpm: 0,
+      source: 'brain',
+      brainReason: brainReason ?? 'no-tracks',
+    }
   }
 
   // ============================================
@@ -181,7 +209,8 @@ export async function generateSmartAutoDJ(
         danceability: acc.danceability + vibe.danceability / arr.length,
         bpm: acc.bpm + vibe.bpm / arr.length,
         acousticness: acc.acousticness + vibe.acousticness / arr.length,
-      }), { energy: 0, valence: 0, danceability: 0, bpm: 0, acousticness: 0 })
+        instrumentalness: acc.instrumentalness + vibe.instrumentalness / arr.length,
+      }), { energy: 0, valence: 0, danceability: 0, bpm: 0, acousticness: 0, instrumentalness: 0 })
     : null
 
   console.log('[SmartAutoDJ] Last played vibe profile:', lastVibeProfile)
@@ -243,24 +272,6 @@ export async function generateSmartAutoDJ(
     console.log(`[SmartAutoDJ] 📚 Filtered out ${candidates.length - nonAudiobookCandidates.length} audiobooks`)
   }
   candidates = nonAudiobookCandidates
-
-  // ============================================
-  // 2.6. ДОДОПИСЫВАЕМ НЕДОБОР МОЗГА
-  // ============================================
-  // Мозг уже вызван в шаге 0. Если он дал меньше, чем просили, его треки
-  // идут в начало пула, а локальный VIBE-фильтр ниже их пересортирует —
-  // это осознанный компромисс ради полного размера пачки. Пересортировка
-  // не трогает случай «мозга хватило», он уходит с шага 0.
-  if (brainSongs.length > 0) {
-    const seen = new Set(candidates.map((s) => s.id))
-    const fresh = brainSongs.filter(
-      (s) => !playedIds.has(s.id) && !isBannedArtist(s) && !seen.has(s.id),
-    )
-    if (fresh.length > 0) {
-      console.log(`[SmartAutoDJ] 🧠 Brain: ${fresh.length} tracks merged into candidate pool`)
-      candidates = [...fresh, ...candidates]
-    }
-  }
 
   // ============================================
   // 3. VIBE ФИЛЬТРАЦИЯ (похожие на последние)
@@ -362,9 +373,8 @@ export async function generateSmartAutoDJ(
   const avgEnergy = orchestrated.reduce((sum, s) => sum + (s.energy || 0.5), 0) / orchestrated.length
   const avgBpm = orchestrated.reduce((sum, s) => sum + (s.bpm || 100), 0) / orchestrated.length
 
-  // brainPartial > 0 — мозг дал часть пачки, локальный ML докладывал хвост.
-  const source: GenerationSource =
-    brainPartial > 0 ? 'mixed' : brainSongs.length > 0 ? 'mixed' : 'local'
+  // Сюда дошли только когда KFB выключен/в режиме local: источник локальный.
+  const source: GenerationSource = 'local'
 
   console.log('[SmartAutoDJ] ✅ Complete!')
   console.log('[SmartAutoDJ] Statistics:', {

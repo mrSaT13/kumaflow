@@ -1112,7 +1112,7 @@ export default function NewHomepage() {
           const res = await waveContinue({
             queue: [],
             count: trackCount,
-            settings: mapWaveSettings(settingsRaw),
+            settings: mapWaveSettings(settingsRaw as Record<string, unknown>),
             excludeIds: [],
             recentEvents: getRecentBrainEvents(),
             rebuildReason: 'radio_start',
@@ -1138,7 +1138,7 @@ export default function NewHomepage() {
               // уходит playlist_name=null и другое устройство не понимает,
               // что продолжает волну.
               setSongList(songs, 0, false, undefined, 'Моя волна')
-              toast.success(`Мозг: волна (${songs.length} треков)`, {
+              toast.success(`KFB: волна (${songs.length} треков)`, {
                 type: 'success',
               })
               return
@@ -1207,12 +1207,34 @@ export default function NewHomepage() {
 
     try {
       const settingsRaw = readLocalWaveSettings()
+
+      // Источник «Локальный» не должен внезапно морфиться через KFB.
+      if (getWaveSource() !== 'brain' || !isBrainActive()) {
+        const local = await generateMyWavePlaylist(
+          profile.likedSongs || [],
+          ratings,
+          10,
+          true,
+        )
+        if (local.songs.length > 0) {
+          waveSongIds.current = new Set([
+            ...waveSongIds.current,
+            ...local.songs.map((s) => s.id),
+          ])
+          setQueueTail(local.songs)
+          toast.success(`Локальная волна — ${local.songs.length} в новом вайбе`, {
+            autoClose: 1600,
+          })
+        }
+        return
+      }
+
       const res = await waveContinue({
         // Уже играющее + один мост: морфимся от того, что звучит сейчас.
         queue: [current.id],
         currentTrackId: current.id,
         count: 5,
-        settings: mapWaveSettings(settingsRaw),
+        settings: mapWaveSettings(settingsRaw as Record<string, unknown>),
         recentEvents: getRecentBrainEvents(),
         rebuildReason: 'morph',
         changeReason: 'morph',

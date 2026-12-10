@@ -65,7 +65,17 @@ export interface ScoringContext {
   /** Текущее время (час 0-23) */
   currentHour: number
   /** Выбранная активность */
-  activity?: 'wakeup' | 'commute' | 'work' | 'workout' | 'sleep' | ''
+  activity?:
+    | 'wakeup'
+    | 'commute'
+    | 'work'
+    | 'study'
+    | 'workout'
+    | 'walk'
+    | 'party'
+    | 'rest'
+    | 'sleep'
+    | ''
   /** Выбранное настроение */
   mood?: 'energetic' | 'happy' | 'calm' | 'sad' | ''
   /** Уже добавленные в плейлист артисты (для diversity penalty) */

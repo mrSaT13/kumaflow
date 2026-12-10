@@ -4,6 +4,7 @@
  */
 
 import { isBrainActive, isBrainConfigured, getBrainMode } from '@/store/brain.store'
+import { subsonic } from '@/service/subsonic'
 import { mapWaveSettings, waveContinue, waveNeedsRefill } from './brain-wave'
 import { getRecentBrainEvents } from './brain-events'
 import type { ISong } from '@/types/responses/song'
@@ -45,6 +46,44 @@ function skipped(reason: BrainSkipReason, excludeIds: string[] = []): BrainAutoD
 }
 
 /**
+ * Найти локальный трек для выдачи KFB.
+ *
+ * Раньше здесь был только `poolByExternalId.get(ext)`, а Map собирался из
+ * ТЕКУЩЕЙ очереди. Любой новый трек KFB не находился и попадал в
+ * `missingCache` — то есть навсегда запрещался к повторной выдаче. Догонка
+ * после этого всегда шла локальным ML и крутила одних и тех же артистов.
+ *
+ * Теперь: очередь проверяем первой (бесплатно), иначе честно спрашиваем
+ * Navidrome по `external_id`/`track_id`. В `missingCache` попадают только id,
+ * которые Navidrome реально не отдал.
+ */
+async function resolveBrainTrack(
+  track: { track_id: string; external_id?: string },
+  pool: Map<string, ISong>,
+): Promise<ISong | null> {
+  const ids = Array.from(
+    new Set(
+      [track.external_id, track.track_id].filter(
+        (value): value is string => typeof value === 'string' && value.length > 0,
+      ),
+    ),
+  )
+  for (const id of ids) {
+    const local = pool.get(id)
+    if (local) return local
+  }
+  for (const id of ids) {
+    try {
+      const fetched = await subsonic.songs.getSong(id)
+      if (fetched?.id) return fetched
+    } catch {
+      // external_id может быть внутренним uuid KFB — пробуем следующий id.
+    }
+  }
+  return null
+}
+
+/**
  * Пробуем добрать треки из мозга. Возвращаем ISong из локального пула по external_id.
  * Несовпавшие external_id отдаём в excludeIds чтобы мозг их больше не предлагал.
  */
@@ -79,28 +118,40 @@ export async function tryBrainAutoDJ(opts: {
       changeReason: 'auto_refill',
     })
     if (!res || res.tracks.length === 0) return skipped('no-tracks')
+    // Резолвим пачку параллельно: 20 треков — это 20 обычных getSong, не
+    // больше, чем клиент и так делает при старте волны.
+    const resolved = await Promise.all(
+      res.tracks.map((track) => resolveBrainTrack(track, opts.poolByExternalId)),
+    )
     const songs: ISong[] = []
-    const excludeIds: string[] = []
+    const missingIds: string[] = []
     const seenKeys = new Set(opts.queue.map(songKey))
     if (opts.current) seenKeys.add(songKey(opts.current))
-    for (const t of res.tracks) {
-      const ext = t.external_id || t.track_id
-      const local = opts.poolByExternalId.get(ext) ?? opts.poolByExternalId.get(t.track_id)
-      if (local) {
-        // Дедуп и по id, и по «артист — название»: одна песня под двумя
-        // row id не должна попасть в очередь дважды.
-        if (songs.some((s) => s.id === local.id)) continue
-        const k = songKey(local)
-        if (seenKeys.has(k)) continue
-        seenKeys.add(k)
-        songs.push(local)
+    for (let i = 0; i < res.tracks.length; i++) {
+      const local = resolved[i]
+      if (!local) {
+        const track = res.tracks[i]
+        missingIds.push(track.external_id || track.track_id)
+        continue
       }
-      else excludeIds.push(ext)
-      if (songs.length >= opts.count) break
+      // Дедуп и по id, и по «артист — название»: одна песня под двумя
+      // row id не должна попасть в очередь дважды.
+      if (songs.some((s) => s.id === local.id)) continue
+      const k = songKey(local)
+      if (seenKeys.has(k)) continue
+      seenKeys.add(k)
+      songs.push(local)
     }
-    if (excludeIds.length > 0) noteBrainMissing(excludeIds)
-    if (songs.length === 0) return skipped('unmatched', excludeIds)
-    return { songs, fromBrain: true, excludeIds, reason: null }
+    // В чёрный список — только то, что Navidrome реально не отдал. Промах
+    // по текущей очереди больше не считается промахом по библиотеке.
+    if (missingIds.length > 0) noteBrainMissing(missingIds)
+    if (songs.length === 0) return skipped('unmatched', missingIds)
+    return {
+      songs: songs.slice(0, opts.count),
+      fromBrain: true,
+      excludeIds: missingIds,
+      reason: null,
+    }
   } catch {
     return skipped('error')
   }

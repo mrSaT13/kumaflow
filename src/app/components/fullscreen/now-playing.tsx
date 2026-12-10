@@ -569,7 +569,7 @@ function getActiveContext(currentId?: string): { kicker: string; title: string }
     const queueName = usePlayerStore.getState().songlist.currentPlaylistName
     if (isWavePlaylistName(queueName)) {
       return {
-        kicker: `Сейчас играет Моя волна${wave?.source === 'brain' ? ' (Мозг)' : ''}`,
+        kicker: `Сейчас играет Моя волна${wave?.source === 'brain' ? ' (KFB)' : ''}`,
         title: wave?.hint ? humanizeHint(wave.hint) : 'Моя волна',
       }
     }
@@ -577,7 +577,7 @@ function getActiveContext(currentId?: string): { kicker: string; title: string }
     // 2. Запасной путь: трек действительно из сохранённой волны.
     if (wave && currentId && wave.ids.includes(currentId)) {
       return {
-        kicker: `Сейчас играет Моя волна${wave.source === 'brain' ? ' (Мозг)' : ''}${wave.hint ? ' под занятие' : ''}`,
+        kicker: `Сейчас играет Моя волна${wave.source === 'brain' ? ' (KFB)' : ''}${wave.hint ? ' под занятие' : ''}`,
         title: wave.hint ? humanizeHint(wave.hint) : 'Моя волна',
       }
     }

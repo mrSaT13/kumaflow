@@ -1,5 +1,5 @@
 /**
- * KumaFlow 1.6.2 — Настройки Мозга (Brain)
+ * KumaFlow 1.6.2 — Настройки KFB (KumaFlow Brain)
  * Тумблер + URL + Bearer-токен. По умолчанию ВЫКЛ.
  */
 
@@ -55,10 +55,10 @@ export function BrainSettings() {
     try {
       const ok = await brainDeviceRename(deviceLabel)
       if (ok) {
-        toast('Имя устройства сохранено в мозге', { type: 'success' })
+        toast('Имя устройства сохранено в KFB', { type: 'success' })
         void loadDevices()
       } else {
-        toast('Мозг не принял имя (проверь токен)', { type: 'error' })
+        toast('KFB не принял имя (проверь токен)', { type: 'error' })
       }
     } finally {
       setSavingDevice(false)
@@ -68,15 +68,15 @@ export function BrainSettings() {
   const handleSave = () => {
     setBaseUrl(urlInput.replace(/\/$/, ''))
     setToken(tokenInput.trim())
-    toast('Мозг: URL и токен сохранены', { type: 'success' })
+    toast('KFB: URL и токен сохранены', { type: 'success' })
   }
 
   const handleCheck = async () => {
     setChecking(true)
     try {
       const h = await brainGet<{ status: string }>('/api/health')
-      if (h && (h as { status?: string }).status === 'ok') toast('Мозг на связи', { type: 'success' })
-      else toast('Мозг не отвечает', { type: 'error' })
+      if (h && (h as { status?: string }).status === 'ok') toast('KFB на связи', { type: 'success' })
+      else toast('KFB не отвечает', { type: 'error' })
     } finally {
       setChecking(false)
     }
@@ -93,7 +93,7 @@ export function BrainSettings() {
       }
       const uid = await ensureBrainUserId(username, username)
       if (!uid) {
-        toast('Не удалось получить user_id мозга', { type: 'error' })
+        toast('Не удалось получить user_id KFB', { type: 'error' })
         return
       }
       const { ratings, profile } = buildTasteSyncPayload()
@@ -101,11 +101,11 @@ export function BrainSettings() {
       if (!res) {
         // null = сеть/401/403 (токен без скоупа sync или чужой user_id) либо мозг выкл.
         // Раньше это молча показывалось как «fav+0» — теперь честная ошибка.
-        toast('Синк не дошёл до мозга: проверь Bearer-токен (нужен скоуп sync), user_id и консоль (F12)', { type: 'error' })
+        toast('Синк не дошёл до KFB: проверь Bearer-токен (нужен скоуп sync), user_id и консоль (F12)', { type: 'error' })
         return
       }
       if (res.ok === false) {
-        toast(`Мозг отклонил синк: ${res.error ?? 'unknown'}`, { type: 'error' })
+        toast(`KFB отклонил синк: ${res.error ?? 'unknown'}`, { type: 'error' })
         return
       }
       toast(`Синхронизация: fav+${res.fav_added ?? 0}`, { type: 'success' })
@@ -117,9 +117,9 @@ export function BrainSettings() {
   return (
     <Card className="w-full glass-card">
       <CardHeader>
-        <CardTitle>Мозг «Моя волна»</CardTitle>
+        <CardTitle>KumaFlow Brain (KFB)</CardTitle>
         <CardDescription>
-          Внешний Brain (FastAPI :8000). Тумблер + URL + Bearer-токен (BRAIN_API_TOKEN). Выкл — всё локально.
+          Внешний KFB (FastAPI :8000). Тумблер + URL + Bearer-токен (BRAIN_API_TOKEN). Выкл — всё локально.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -132,7 +132,7 @@ export function BrainSettings() {
           <Switch checked={autoSync !== false} onCheckedChange={setAutoSync} disabled={!enabled} />
         </div>
         <div className="space-y-2">
-          <Label>URL мозга (http://192.168.1.10:8000)</Label>
+          <Label>URL KFB (http://192.168.1.10:8000)</Label>
           <Input value={urlInput} onChange={(e) => setUrlInput(e.target.value)} placeholder="http://192.168.1.10:8000" disabled={!enabled} />
         </div>
         <div className="space-y-2">
@@ -154,7 +154,7 @@ export function BrainSettings() {
 
         {/* Диагностика последней волны: setting* контракт и rebuild reason */}
         <div className="min-w-0 space-y-1 overflow-hidden border-t pt-4 text-xs text-muted-foreground">
-          <div className="font-medium text-foreground">Последняя волна мозга</div>
+          <div className="font-medium text-foreground">Последняя волна KFB</div>
           {!lastWave ? (
             <div>ещё не было выдачи /api/wave/continue</div>
           ) : (
@@ -210,13 +210,13 @@ export function BrainSettings() {
           </div>
 
           <div className="flex items-center justify-between pt-2">
-            <Label className="text-xs text-muted-foreground">Устройства мозга (для «Продолжить с …»)</Label>
+            <Label className="text-xs text-muted-foreground">Устройства KFB (для «Продолжить с …»)</Label>
             <Button variant="ghost" size="sm" onClick={loadDevices} disabled={!enabled || loadingDevices}>
               {loadingDevices ? 'Обновляем…' : 'Обновить'}
             </Button>
           </div>
           {devices.length === 0 ? (
-            <p className="text-xs text-muted-foreground">— пусто: мозг не видит ни одного живого плеера</p>
+            <p className="text-xs text-muted-foreground">— пусто: KFB не видит ни одного живого плеера</p>
           ) : (
             <ul className="space-y-1 text-xs">
               {devices.map((d) => (

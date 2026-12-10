@@ -287,7 +287,7 @@ export default function Artist() {
             const extra = brain.similarArtists.length
               ? ` · +${brain.similarArtists.length} похожих`
               : ''
-            toast(`Мозг: ${name}${extra}`, { type: 'success' })
+            toast(`KFB: ${name}${extra}`, { type: 'success' })
             return
           }
         }
