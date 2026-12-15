@@ -55,7 +55,9 @@ linux:
   category: AudioVideo
   synopsis: 'A modern desktop music client for Navidrome and OpenSubsonic servers.'
 
-npmRebuild: true
+# Нативные модули (bufferutil/utf-8-validate/register-scheme) пересобираются
+# отдельно: locally — electron-builder.local.yml, в CI — install-app-deps --arch.
+npmRebuild: false
 nativeRebuilder: legacy
 
 publish:

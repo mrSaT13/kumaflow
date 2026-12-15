@@ -69,7 +69,7 @@ jobs:
       - name: Build and publish x64 (electron-builder -> GitHub Release)
         shell: pwsh
         run: |
-          pnpm exec electron-builder -c.npmRebuild=false --win --publish always --x64 2>&1 | Tee-Object -FilePath eb-x64.log
+          pnpm exec electron-builder --win --publish always --x64 2>&1 | Tee-Object -FilePath eb-x64.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,7 +100,7 @@ jobs:
         run: pnpm exec electron-builder install-app-deps --arch arm64
 
       - name: Build and publish arm64 (electron-builder -> GitHub Release)
-        run: pnpm exec electron-builder -c.npmRebuild=false --win --publish always --arm64
+        run: pnpm exec electron-builder --win --publish always --arm64
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
