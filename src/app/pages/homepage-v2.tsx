@@ -84,6 +84,15 @@ import {
   type WaveTrio,
 } from '@/app/components/home/kuma-wave-background'
 import { KumaWaveHero } from '@/app/components/home/kuma-wave-hero'
+import { BrainCatalogBlock } from '@/app/components/home/brain-catalog'
+import {
+  clearActiveCatalogCard,
+  fetchBrainCatalog,
+  playBrainCatalogCard,
+  saveActiveCatalogCard,
+  type BrainCatalog,
+  type BrainCatalogCard,
+} from '@/service/brain-catalog'
 import { VibeWaveBackground } from '@/app/components/home/vibe-wave-background'
 import type { ISong } from '@/types/responses/song'
 import { generateCSSGradient, getGenreColor } from '@/utils/genreColors'
@@ -776,6 +785,21 @@ export default function NewHomepage() {
   useEffect(() => {
     refreshWaveHint()
   }, [refreshWaveHint])
+  // Каталог волн KFB: готовые карточки (эпохи/настроения/занятия/тренды).
+  // Если мозг выключен или недоступен — блока нет, остаются локальные карточки.
+  const [brainCatalog, setBrainCatalog] = useState<BrainCatalog | null>(null)
+  useEffect(() => {
+    let alive = true
+    if (!isBrainActive()) return
+    void fetchBrainCatalog()
+      .then((cat) => {
+        if (alive && cat) setBrainCatalog(cat)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
   // × у сида сбрасывает СИД, а не настройки: сбросить «Работаю» вместо
   // «В стиле: Reamonn» — не то же самое.
   const clearWaveHint = useCallback(() => {
@@ -1101,6 +1125,8 @@ export default function NewHomepage() {
       // запущена обычная волна с пилюлями. Сброс идёт и на сервер.
       clearWaveSeedPlaylist()
       setWaveSeedHint(null)
+      // Обычная волна — уже не карточка каталога: Auto-DJ не должен тащить её эпоху.
+      clearActiveCatalogCard()
       // P2a: новая волна = новая radio-session. Старая сессия завершается
       // автоматически, все события и выдачи этой волны получат один id.
       const tryBrain = getWaveSource() === 'brain' && isBrainActive()
@@ -1182,6 +1208,60 @@ export default function NewHomepage() {
   }
 
   /**
+   * Запуск волны из карточки каталога KFB («Волна 2010-е», «Спокойное» и т.п.).
+   * Параметры (жёсткая эпоха, пилюли, card_id) уже лежат в card.play.body;
+   * треки резолвим в songs тем же путём, что и обычную волну.
+   */
+  const handleCatalogCardPlay = async (card: BrainCatalogCard) => {
+    if (isGenerating) return
+    setIsGenerating(card.id)
+    try {
+      clearWaveSeedPlaylist()
+      setWaveSeedHint(null)
+      clearActiveCatalogCard()
+      startBrainRadioSession('brain')
+      const res = await playBrainCatalogCard(card)
+      if (res && res.tracks.length > 0) {
+        const loaded = await Promise.all(
+          res.tracks.map((t) =>
+            subsonic.songs
+              .getSong(t.external_id || t.track_id)
+              .catch(() => null),
+          ),
+        )
+        const songs = loaded.filter((s): s is ISong => !!s)
+        if (songs.length > 0) {
+          const playlistName = String(
+            card.play.body.playlist_name || `Волна ${card.title}`,
+          )
+          waveSongIds.current = new Set(songs.map((s) => s.id))
+          saveWaveContext(
+            songs.map((s) => s.id),
+            card.title,
+            'brain',
+          )
+          setSongList(songs, 0, false, undefined, playlistName)
+          // Запоминаем карточку для докруток Auto-DJ: эпоха/пилюли/card_id
+          // должны пережить первую пачку.
+          saveActiveCatalogCard(card)
+          toast.success(`Волна «${card.title}»: ${songs.length} треков`, {
+            type: 'success',
+          })
+          return
+        }
+      }
+      endBrainRadioSession()
+      toast.error(`Не удалось запустить «${card.title}»`)
+    } catch (error) {
+      console.error('Ошибка запуска карточки каталога:', error)
+      endBrainRadioSession()
+      toast.error(`Ошибка запуска «${card.title}»`)
+    } finally {
+      setIsGenerating(null)
+    }
+  }
+
+  /**
    * Морф волны: пилюли сменились, а в очереди ещё лежит запас старого вайба.
    *
    * Раньше `onApplied` звал handleMyWavePlay(), который делает setSongList(…, 0):
@@ -1207,6 +1287,8 @@ export default function NewHomepage() {
 
     try {
       const settingsRaw = readLocalWaveSettings()
+      // Смена пилюль уводит от карточки каталога — дальше обычная волна.
+      clearActiveCatalogCard()
 
       // Источник «Локальный» не должен внезапно морфиться через KFB.
       if (getWaveSource() !== 'brain' || !isBrainActive()) {
@@ -1618,6 +1700,15 @@ export default function NewHomepage() {
 
       {/* Основной контент */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-10">
+        {/* Каталог готовых волн KFB (сервер) */}
+        {brainCatalog && (brainCatalog.sections?.length ?? 0) > 0 && (
+          <BrainCatalogBlock
+            catalog={brainCatalog}
+            busyId={isGenerating}
+            onPlay={handleCatalogCardPlay}
+          />
+        )}
+
         {/* Быстрый доступ */}
         <div>
           <h2

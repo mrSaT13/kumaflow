@@ -62,7 +62,9 @@ export function isWavePlaylistName(name?: string | null): boolean {
     n.includes('mywave') ||
     n.includes('my wave') ||
     n.includes('в стиле') ||
-    n.includes('по треку')
+    n.includes('по треку') ||
+    // Карточки каталога KFB: «Волна 2010-е», «Волна Спокойное».
+    n.startsWith('волна ')
   )
 }
 

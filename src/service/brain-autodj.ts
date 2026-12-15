@@ -5,6 +5,7 @@
 
 import { isBrainActive, isBrainConfigured, getBrainMode } from '@/store/brain.store'
 import { subsonic } from '@/service/subsonic'
+import { readActiveCatalogCard } from './brain-catalog'
 import { mapWaveSettings, waveContinue, waveNeedsRefill } from './brain-wave'
 import { getRecentBrainEvents } from './brain-events'
 import type { ISong } from '@/types/responses/song'
@@ -106,16 +107,26 @@ export async function tryBrainAutoDJ(opts: {
     if (!waveNeedsRefill(opts.queue.length, opts.remainingAfterCurrent)) {
       return skipped('not-refill')
     }
+    // Докрутка волны из карточки каталога («Волна 2010-е» и т.п.) обязана
+    // сохранять её пресет: эпоху, пилюли и card_id. Иначе после первой пачки
+    // жёсткий фильтр пропал бы и заиграли любые годы.
+    const activeCard = readActiveCatalogCard()
     const res = await waveContinue({
       queue: opts.queue.map((s) => s.id),
       currentTrackId: opts.current?.id ?? null,
       count: Math.min(20, Math.max(10, opts.count)),
-      settings: mapWaveSettings(opts.waveSettings ?? {}),
+      settings: activeCard
+        ? (activeCard.settings as typeof opts.waveSettings)
+        : mapWaveSettings(opts.waveSettings ?? {}),
       excludeIds: [...missingCache],
       // Поведенческий контекст: мозг учтёт свежие скипы/завершения при докрутке
       recentEvents: getRecentBrainEvents(),
       rebuildReason: 'auto_refill',
       changeReason: 'auto_refill',
+      cardId: activeCard?.cardId,
+      decade: activeCard?.decade,
+      playlistName: activeCard?.playlistName,
+      baseSeed: activeCard?.baseSeed,
     })
     if (!res || res.tracks.length === 0) return skipped('no-tracks')
     // Резолвим пачку параллельно: 20 треков — это 20 обычных getSong, не

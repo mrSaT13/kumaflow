@@ -382,6 +382,14 @@ export interface WaveContinueOptions {
   change_reason?: string
   idForFrom?: string
   id_for_from?: string
+  /** Карточка каталога KFB: жёсткая эпоха, метка обучения, имя очереди. */
+  cardId?: string
+  card_id?: string
+  decade?: number
+  playlistName?: string
+  playlist_name?: string
+  baseSeed?: string
+  base_seed?: string
 }
 
 export function waveContinue(opts: WaveContinueOptions): Promise<WaveContinueResult | null> {
@@ -438,6 +446,10 @@ async function requestWaveContinue(opts: WaveContinueOptions): Promise<WaveConti
       rebuild_reason: opts.rebuildReason ?? opts.rebuild_reason,
       change_reason: opts.changeReason ?? opts.change_reason,
       id_for_from: opts.idForFrom ?? opts.id_for_from,
+      card_id: opts.cardId ?? opts.card_id,
+      decade: opts.decade,
+      playlist_name: opts.playlistName ?? opts.playlist_name,
+      base_seed: opts.baseSeed ?? opts.base_seed,
       profile_version: st.profileVersion ?? undefined,
     },
     // Волну не повторяем: повтор после таймаута создаёт на сервере ЕЩЁ одно
