@@ -88,13 +88,15 @@ jobs:
         shell: pwsh
         run: |
           taskkill /F /IM MSBuild.exe /IM VCTip.exe /IM cl.exe 2>$null | Out-Null
+          $global:LASTEXITCODE = 0
           foreach ($p in 'bufferutil', 'utf-8-validate', 'register-scheme') {
             Get-ChildItem 'node_modules\.pnpm' -Directory -Filter "$p@*" | ForEach-Object {
               $b = Join-Path $_.FullName "node_modules\$p\build"
-              if (Test-Path $b) { Remove-Item $b -Recurse -Force }
+              if (Test-Path $b) { Remove-Item $b -Recurse -Force -ErrorAction SilentlyContinue }
               Write-Host "cleaned $b"
             }
           }
+          exit 0
 
       - name: Rebuild native deps (arm64)
         run: pnpm exec electron-builder install-app-deps --arch arm64
