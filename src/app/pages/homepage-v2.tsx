@@ -23,9 +23,11 @@ import {
   Pause,
   Play,
   Settings,
+  Smartphone,
   Sparkles,
   Star,
   TrendingUp,
+  X,
   Zap,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -44,10 +46,19 @@ import {
   type BrainHandoff,
   useBrainHandoff,
 } from '@/app/hooks/use-brain-handoff'
+import { useRemotePlayback } from '@/app/hooks/use-remote-playback'
 import { getRecentBrainEvents } from '@/service/brain-events'
-import { mapWaveSettings, waveContinue } from '@/service/brain-wave'
+import {
+  mapWaveSettings,
+  waveContinue,
+  waveSeedGet,
+} from '@/service/brain-wave'
 import { endBrainRadioSession, startBrainRadioSession } from '@/service/brain-wave-session'
 import { readLocalWaveSettings } from '@/service/wave-settings-local'
+import {
+  isStaleWaveContext,
+  setWaveSettingsChanging,
+} from '@/service/wave-context'
 import { generateMyWavePlaylist } from '@/service/ml-wave-service'
 import { myWaveDiscoveryTracker } from '@/service/mywave-discoveries'
 import { subsonic } from '@/service/subsonic'
@@ -59,6 +70,7 @@ import {
 } from '@/service/subsonic-api'
 import {
   readWaveSeed,
+  saveWaveSeed,
   seedLabel,
   type WaveSeed,
 } from '@/service/wave-identity'
@@ -752,6 +764,55 @@ function BrainHandoffPanel({ handoff }: { handoff: BrainHandoff }) {
   )
 }
 
+/**
+ * Баннер «Продолжить с другого устройства» — живёт в hero, а не плавающим
+ * тостом в плеере. Раньше после × он воскресал каждые 30 секунд; теперь
+ * dismissedThisSession (store без persist) скрывает его до перезапуска плеера.
+ */
+function RemoteHandoffBanner({
+  playback,
+}: {
+  playback: ReturnType<typeof useRemotePlayback>
+}) {
+  const { remote, busy, takeOver, dismiss } = playback
+  if (!remote) return null
+  return (
+    <div className="flex justify-center pt-3">
+      <div
+        role="status"
+        className="flex max-w-full items-center gap-3 rounded-full glass-player border border-border/40 px-4 py-2 shadow-2xl"
+      >
+        <Smartphone className="size-4 shrink-0 opacity-70" />
+        <div className="min-w-0 text-left text-sm leading-tight">
+          <div className="truncate font-medium">
+            {remote.track.artist_name} — {remote.track.title}
+          </div>
+          <div className="truncate text-xs opacity-60">
+            Слушали на {remote.device ?? 'другом устройстве'}
+            {remote.ageSec != null ? ` · ${handoffAge(remote.ageSec)}` : ''}
+          </div>
+        </div>
+        <button
+          onClick={() => void takeOver()}
+          disabled={busy}
+          className="shrink-0 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-gray-900 shadow-md transition-all hover:bg-gray-50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {busy ? 'Переносим…' : 'Продолжить'}
+        </button>
+        <button
+          type="button"
+          aria-label="Скрыть до перезапуска плеера"
+          title="Больше не показывать до перезапуска плеера"
+          onClick={dismiss}
+          className="shrink-0 opacity-50 transition-opacity hover:opacity-100"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // ==================== ГЛАВНЫЙ КОМПОНЕНТ ====================
 
 export default function NewHomepage() {
@@ -774,8 +835,8 @@ export default function NewHomepage() {
     try {
       const s = readLocalWaveSettings()
       const hint = [s.activity, s.characteristic, s.mood, s.language]
-        .filter(Boolean)
-        .map((v: string) => waveLabel(v))
+        .filter((v): v is string => !!v)
+        .map((v) => waveLabel(v))
         .join(' • ')
       setWaveHint(hint)
     } catch {
@@ -794,6 +855,29 @@ export default function NewHomepage() {
     void fetchBrainCatalog()
       .then((cat) => {
         if (alive && cat) setBrainCatalog(cat)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
+  // Капсула «волна по …»: сервер помнит сид дольше локального JSON и живёт
+  // на всех устройствах. Один запрос при входе — проставляем плашку, чтобы
+  // «волна по Eminem» не терялась после перезапуска/смены плеера.
+  useEffect(() => {
+    let alive = true
+    void waveSeedGet()
+      .then((row) => {
+        if (!alive || !row) return
+        const label = String(row.label ?? row.ref ?? '').trim()
+        if (!label) return
+        const seed: WaveSeed = {
+          kind: row.kind === 'track' ? 'track' : 'artist',
+          label,
+        }
+        saveWaveSeed(seed)
+        setWaveSeedHint(seed)
+        setWaveHint(seedLabel(seed))
       })
       .catch(() => undefined)
     return () => {
@@ -822,11 +906,22 @@ export default function NewHomepage() {
   const { setSongList, setQueueTail, togglePlayPause } = usePlayerActions()
   // Handoff с другого устройства («Продолжить с …») — живой слот мозга.
   const brainHandoff = useBrainHandoff()
+  // Баннер «Продолжить с другого устройства» теперь здесь, в hero.
+  // Раньше он висел в player.tsx плавающим тостом и воскресал после ×.
+  const remotePlayback = useRemotePlayback()
   // 🌊 Hero «Моя волна»: три вида — KumaWave V1 / V2 / V3 — плюс живая анимация
   // (тумблеры во «Внешнем виде»). Старым persisted-настройкам поля может не
   // хватать — дефолт через withWaveDefaults (там же миграция kuma→v1 и т.д.).
   const homepageSettings = useHomepageSettings()
   const waveLayout = homepageSettings.waveHero?.layout ?? 'v1'
+  // Пока шторка настроек волны открыта, AutoDJ не должен дозаправлять хвост:
+  // иначе он успевает вернуть старый вайб, и после сохранения пилюль в
+  // очереди остаются «чужие» треки. Закрытие снимает паузу синхронно с
+  // isOpen — их не рассинхронизировать.
+  useEffect(() => {
+    setWaveSettingsChanging(isWaveSettingsOpen)
+    return () => setWaveSettingsChanging(false)
+  }, [isWaveSettingsOpen])
   // Центрированный блок контента у V2 и V3 общий: они отличаются только
   // фоном. Отдельный флаг иначе пришлось бы дублировать в двух местах JSX.
   const waveCentered = waveLayout !== 'v1'
@@ -1111,8 +1206,8 @@ export default function NewHomepage() {
       try {
         const s = readLocalWaveSettings()
         return [s.activity, s.characteristic, s.mood, s.language]
-          .filter(Boolean)
-          .map((v: string) => waveLabel(v))
+          .filter((v): v is string => !!v)
+          .map((v) => waveLabel(v))
           .join(' • ')
       } catch {
         return ''
@@ -1144,6 +1239,14 @@ export default function NewHomepage() {
             rebuildReason: 'radio_start',
             changeReason: 'radioStarted',
           })
+          // Настройки сменили, пока стартовала волна: этот ответ устарел —
+          // пусть решает морф под новые пилюли, а не полная замена очереди.
+          // Важно: только если волна УЖЕ играет. На первом запуске отбрасывать
+          // нельзя — морф без очереди упрётся в isGenerating и ничего не сыграет.
+          if (res && res.tracks.length > 0 && isWaveActive
+              && isStaleWaveContext(res.context_version)) {
+            return
+          }
           if (res && res.tracks.length > 0) {
             const loaded = await Promise.all(
               res.tracks.map((t) =>
@@ -1325,6 +1428,9 @@ export default function NewHomepage() {
         // Мозг не дал — не ломаем играющее. Хвост подчистит авто-докладка.
         return
       }
+      // Пока считалось, юзер мог снова сменить пилюли — тогда этот морф
+      // устарел, а свежий уже в пути (его запустит следующий onApplied).
+      if (isStaleWaveContext(res.context_version)) return
       const loaded = await Promise.all(
         res.tracks.map((t) =>
           subsonic.songs.getSong(t.external_id || t.track_id).catch(() => null),
@@ -1579,15 +1685,18 @@ export default function NewHomepage() {
                 onClearHint={clearWaveHint}
                 dark={isWaveDark}
                 handoffSlot={
-                  brainHandoff.devices.length > 0 ? (
-                    <div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-300 group-hover:grid-rows-[1fr] focus-within:grid-rows-[1fr]">
-                      <div className="overflow-hidden">
-                        <div className="flex justify-center pt-4 opacity-0 transition-opacity duration-300 group-hover:opacity-100 focus-within:opacity-100">
-                          <BrainHandoffPanel handoff={brainHandoff} />
+                  <>
+                    <RemoteHandoffBanner playback={remotePlayback} />
+                    {brainHandoff.devices.length > 0 ? (
+                      <div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-300 group-hover:grid-rows-[1fr] focus-within:grid-rows-[1fr]">
+                        <div className="overflow-hidden">
+                          <div className="flex justify-center pt-4 opacity-0 transition-opacity duration-300 group-hover:opacity-100 focus-within:opacity-100">
+                            <BrainHandoffPanel handoff={brainHandoff} />
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ) : undefined
+                    ) : null}
+                  </>
                 }
               />
             ) : (
@@ -1677,6 +1786,10 @@ export default function NewHomepage() {
 
                   {/* Стрик убран отсюда в левую колонку, под иконку волны. */}
                 </div>
+
+                {/* Баннер «Продолжить с другого устройства» — в hero,
+                    скрывается по × до следующего запуска плеера. */}
+                <RemoteHandoffBanner playback={remotePlayback} />
 
                 {/* Ховер-секция: продолжить очередь с телефона/другого ПК.
                     Показывается только когда мозг видит живой чужой слот.
@@ -1883,6 +1996,8 @@ export default function NewHomepage() {
         isOpen={isWaveSettingsOpen}
         onClose={() => {
           setIsWaveSettingsOpen(false)
+          // Шторка закрыта — AutoDJ снова может добирать очередь.
+          setWaveSettingsChanging(false)
           refreshWaveHint()
         }}
         onApplied={() => {

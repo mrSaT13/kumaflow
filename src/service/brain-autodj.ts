@@ -8,6 +8,7 @@ import { subsonic } from '@/service/subsonic'
 import { readActiveCatalogCard } from './brain-catalog'
 import { mapWaveSettings, waveContinue, waveNeedsRefill } from './brain-wave'
 import { getRecentBrainEvents } from './brain-events'
+import { isStaleWaveContext } from './wave-context'
 import type { ISong } from '@/types/responses/song'
 import type { BrainSkipReason } from '@/types/generation'
 
@@ -129,6 +130,10 @@ export async function tryBrainAutoDJ(opts: {
       baseSeed: activeCard?.baseSeed,
     })
     if (!res || res.tracks.length === 0) return skipped('no-tracks')
+    // Пока считалась волна, юзер мог сменить пилюли (morph). Ответ запрошен
+    // в старом контексте — применять его нельзя: он вернёт «Боевое» сразу
+    // после свежего «Спокойного».
+    if (isStaleWaveContext(res.context_version)) return skipped('stale-context')
     // Резолвим пачку параллельно: 20 треков — это 20 обычных getSong, не
     // больше, чем клиент и так делает при старте волны.
     const resolved = await Promise.all(

@@ -29,6 +29,8 @@ export type BrainSkipReason =
   | 'unmatched'
   /** Сетевая/серверная ошибка */
   | 'error'
+  /** Пока считалась пачка, сменились пилюли — ответ устарел и отброшен */
+  | 'stale-context'
 
 /** Человекочитаемая расшифровка — для UI и логов. */
 export const BRAIN_SKIP_LABELS: Record<BrainSkipReason, string> = {
@@ -38,4 +40,5 @@ export const BRAIN_SKIP_LABELS: Record<BrainSkipReason, string> = {
   'no-tracks': 'мозг вернул 0 треков',
   unmatched: 'external_id не найдены в локальной фонотеке',
   error: 'ошибка обращения к мозгу',
+  'stale-context': 'пилюли сменились, пока считалась пачка',
 }

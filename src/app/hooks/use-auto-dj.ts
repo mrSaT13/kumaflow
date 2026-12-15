@@ -3,6 +3,10 @@ import { toast } from 'react-toastify'
 import { trackEvent } from '@/service/ml-event-tracker'
 import { generateTrackRadio } from '@/service/ml-wave-service'
 import { canUseSmartAutoDJ, generateSmartAutoDJ } from '@/service/smart-auto-dj'
+import {
+  isWaveSettingsChanging,
+  useWaveSettingsChanging,
+} from '@/service/wave-context'
 import { useAutoDJActions, useAutoDJSettings } from '@/store/auto-dj.store'
 import {
   selectCurrentSong,
@@ -33,6 +37,8 @@ export function useAutoDJ() {
 
   const currentSong = usePlayerStore(selectCurrentSong)
   const songlist = usePlayerStore((state) => state.songlist.currentList)
+  // Реактивно: закрыли шторку — эффект перезапустится и доберёт очередь.
+  const settingsChanging = useWaveSettingsChanging()
   const currentSongIndex = usePlayerStore(
     (state) => state.songlist.currentSongIndex,
   )
@@ -46,6 +52,12 @@ export function useAutoDJ() {
   useEffect(() => {
     // Если нет текущего трека, ничего не делаем
     if (!currentSong?.id) return
+
+    // Пока открыта шторка «Настроить Мою волну», AutoDJ молчит: иначе он
+    // успевает дозаправить хвост старым вайбом, и после сохранения пилюль
+    // в очереди остаются «чужие» треки. settingsChanging есть в deps —
+    // закрыли шторку, эффект перезапустится и доберёт очередь, если надо.
+    if (settingsChanging) return
 
     // Считаем сколько треков осталось
     const remaining = songlist.length - currentSongIndex - 1
@@ -67,7 +79,13 @@ export function useAutoDJ() {
 
     // Запускаем генерацию
     generateNextTracks()
-  }, [currentSongIndex, songlist.length, settings.enabled, settings.timing])
+  }, [
+    currentSongIndex,
+    songlist.length,
+    settings.enabled,
+    settings.timing,
+    settingsChanging,
+  ])
 
   async function generateNextTracks() {
     isProcessingRef.current = true
@@ -235,6 +253,12 @@ export function useAutoDJ() {
       }
 
       if (uniqueSongs.length > 0) {
+        // Пока шла генерация, могли открыть/применить настройки волны.
+        // Вставлять старый вайб в очередь уже нельзя — пусть решает morph.
+        if (isWaveSettingsChanging()) {
+          console.log('[AutoDJ] ⏸️ Настройки волны меняются — пачка отброшена')
+          return
+        }
         // Размер пачки уже посчитан выше (wantCount) с учётом потолка.
         // Здесь только страховка: аварийный и фолбек-пути (Last.fm, рандом
         // из библиотеки) про потолок не знают и могут вернуть больше.

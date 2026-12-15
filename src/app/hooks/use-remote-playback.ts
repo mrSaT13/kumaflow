@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { isBrainActive } from '@/store/brain.store'
 import { usePlayerActions } from '@/store/player.store'
+import { useRemotePlaybackStore } from '@/store/remote-playback.store'
 import { subsonic } from '@/service/subsonic'
 import type { ISong } from '@/types/responses/song'
 import { isArtistBanned } from '@/service/ban-filter'
@@ -12,7 +13,6 @@ import {
   brainDeviceLabel,
   waveResume,
   type WaveResume,
-  type WaveResumeTrack,
 } from '@/service/brain-wave'
 
 /**
@@ -25,21 +25,26 @@ import {
  * ISong через локальную библиотеку по external_id, потому что очередь
  * плеера состоит из локальных id.
  */
-export interface RemotePlayback {
-  track: WaveResumeTrack
-  positionSec: number
-  device: string | null
-  ageSec: number | null
-  queue: string[]
-}
+export type { RemotePlayback } from '@/store/remote-playback.store'
 
 export function useRemotePlayback() {
-  const [remote, setRemote] = useState<RemotePlayback | null>(null)
+  // Баннер и флаг «скрыто до перезапуска» живут в store, а не в локальном
+  // state: hero и плеер читают одно и то же состояние, а refresh не воскрешает
+  // баннер после крестика (раньше именно так и было — каждые 30 секунд).
+  const remote = useRemotePlaybackStore((s) => s.remote)
+  const setRemote = useRemotePlaybackStore((s) => s.setRemote)
+  const dismiss = useRemotePlaybackStore((s) => s.dismiss)
   const [busy, setBusy] = useState(false)
   const setSongList = usePlayerActions().setSongList
   const bannedArtists = useMLStore((state) => state.profile.bannedArtists) || []
 
   const refresh = useCallback(async () => {
+    // Крестик = «не показывать до следующего запуска плеера»: даже не ходим
+    // в мозг, иначе ответ снова поставит баннер через 30 секунд.
+    if (useRemotePlaybackStore.getState().dismissedThisSession) {
+      setRemote(null)
+      return
+    }
     if (!isBrainActive()) {
       setRemote(null)
       return
@@ -130,7 +135,7 @@ export function useRemotePlayback() {
     }
   }, [remote, bannedArtists, setSongList])
 
-  return { remote, busy, refresh, takeOver, dismiss: () => setRemote(null) }
+  return { remote, busy, refresh, takeOver, dismiss }
 }
 
 async function resolveSong(externalId: string) {

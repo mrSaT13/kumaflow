@@ -16,6 +16,7 @@ import {
 import { waveSettingsGet, waveSettingsPut, waveOptions } from '@/service/brain-wave'
 import { WAVE_SETTINGS_KEY } from '@/service/wave-settings-local'
 import { clearPendingWaveApply, setPendingWaveApply } from '@/service/wave-pending-apply'
+import { bumpWaveContext } from '@/service/wave-context'
 import { usePlayerStore } from '@/store/player.store'
 
 export const WAVE_SOURCE_KEY = 'my-wave-source'
@@ -364,6 +365,9 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
         language: settings.language || '',
       }).catch(() => undefined)
     }
+    // Пилюли реально сохранены -> новый контекст. Ответы волны, запрошенные
+    // до этого момента (auto_refill в полёте), применять уже нельзя.
+    bumpWaveContext()
     
     console.log('Saving My Wave settings:', settings, 'source:', waveSource)
   }
@@ -429,10 +433,13 @@ export default function MyWaveSettings({ isOpen, onClose, onApplied }: MyWaveSet
     } catch {
       /* ignore */
     }
-    // Сброс общих пилюль и на сервере (PUT {} — сброс для всех устройств)
+    // Сброс общих пилюль и на сервере (PUT {} — сброс для всех устройств).
+    // Без await, поэтому версию контекста поднимаем сразу: даже если PUT
+    // ещё в полёте, старые ответы волны уже не должны применяться.
     if (isBrainActive()) {
       waveSettingsPut({ activity: '', characteristic: '', mood: '', language: '' }).catch(() => undefined)
     }
+    bumpWaveContext()
   }
 
   return (

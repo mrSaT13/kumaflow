@@ -10,6 +10,7 @@ import { getBrainSessionId, makeBrainId } from './brain-events'
 import { isWaveInFlight, setWaveInFlight } from './brain-priority'
 import { filterRadioSessionEvents, getRadioSessionContext, nextBrainBatch, registerRadioSessionTracks } from './brain-wave-session'
 import type { BrainEvent, BrainRating } from './brain-sync'
+import { currentWaveContextVersion } from './wave-context'
 import { readWaveSeed } from './wave-identity'
 import { readLocalWaveSettings } from './wave-settings-local'
 
@@ -86,6 +87,8 @@ export interface WaveContinueResult {
   rebuild?: boolean
   rebuild_reason?: string | null
   id_for_from?: string | null
+  /** Версия контекста на момент запроса — защита от stale-ответа (не с сервера). */
+  context_version?: number
 }
 
 let lastPublishAt = 0
@@ -397,6 +400,8 @@ export function waveContinue(opts: WaveContinueOptions): Promise<WaveContinueRes
 }
 
 async function requestWaveContinue(opts: WaveContinueOptions): Promise<WaveContinueResult | null> {
+  // Версию снимаем ДО сети: помечаем ею ответ, чтобы позже отбросить stale.
+  const contextVersion = currentWaveContextVersion()
   const st = useBrainStore.getState()
   if (!isBrainActive()) return null
   const uid = st.userId ?? (await ensureBrainReady())
@@ -487,6 +492,7 @@ async function requestWaveContinue(opts: WaveContinueOptions): Promise<WaveConti
     rebuild: res.rebuild,
     rebuild_reason: res.rebuild_reason,
     id_for_from: res.id_for_from,
+    context_version: contextVersion,
   }
 }
 
@@ -539,6 +545,27 @@ export async function waveSeeds(
     `/api/wave/seeds?${q.toString()}`,
   )
   return res?.seeds ?? []
+}
+
+/** Сохранённый сид радио (капсула «волна по Eminem») из GET /api/wave/seed.
+ *  В отличие от radio_seed в /resume, живёт долго: якорь волны — 12 ч,
+ *  а сама капсула — пока её не сбросили. Мозг отдаёт {kind, ref, label}. */
+export interface WaveSeedRow {
+  kind?: string
+  ref?: string
+  label?: string
+}
+
+export async function waveSeedGet(): Promise<WaveSeedRow | null> {
+  const st = useBrainStore.getState()
+  if (!isBrainActive()) return null
+  const uid = st.userId ?? (await ensureBrainReady())
+  if (!uid) return null
+  const q = new URLSearchParams({ user_id: uid })
+  const res = await brainGet<{ seed?: WaveSeedRow | null }>(
+    `/api/wave/seed?${q.toString()}`,
+  )
+  return res?.seed ?? null
 }
 
 /**
