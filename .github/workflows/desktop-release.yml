@@ -41,7 +41,10 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 9
+          # Репозиторий использует pnpm-workspace.yaml формата pnpm>=10
+          # (overrides + allowBuilds); pnpm 9 на `pnpm store path` в setup-node
+          # падал с «packages field missing or empty».
+          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
