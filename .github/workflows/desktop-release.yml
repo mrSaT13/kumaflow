@@ -67,9 +67,22 @@ jobs:
         run: pnpm exec electron-builder install-app-deps --arch x64
 
       - name: Build and publish x64 (electron-builder -> GitHub Release)
-        run: pnpm exec electron-builder -c.npmRebuild=false --win --publish always --x64
+        shell: pwsh
+        run: |
+          pnpm exec electron-builder -c.npmRebuild=false --win --publish always --x64 2>&1 | Tee-Object -FilePath eb-x64.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Report x64 build error
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path eb-x64.log) {
+            Get-Content eb-x64.log -Tail 30 | ForEach-Object { Write-Host "::error::$($_)" }
+          } else {
+            Write-Host "::error::eb-x64.log not found"
+          }
 
       - name: Stop stale MSBuild and clean native build dirs
         shell: pwsh
