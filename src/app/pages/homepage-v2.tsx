@@ -108,7 +108,11 @@ import {
   type BrainCatalogCard,
 } from '@/service/brain-catalog'
 import { VibeWaveBackground } from '@/app/components/home/vibe-wave-background'
-import { paletteForTrack, type WavePalette } from '@/features/wave/palette'
+import {
+  extractCoverPalette,
+  paletteForTrack,
+  type WavePalette,
+} from '@/features/wave/palette'
 import type { ISong } from '@/types/responses/song'
 import { generateCSSGradient, getGenreColor } from '@/utils/genreColors'
 import { isDarkTheme } from '@/utils/theme'
@@ -962,11 +966,44 @@ export default function NewHomepage() {
   const liveCover =
     settledSongId === songId && !coverStale ? currentSongColor : null
   const isWaveDark = themeClasses.isDark
+  const themeAccentHex = isWaveDark ? '#38bdf8' : '#6d5efc'
 
-  // 4-цветная палитра волны (порт мобильной 3.7.88): обложка → жанр → хеш id.
-  // Четвёртый слот подмешивает акцент темы — волна не выглядит однотонной.
+  // Реальная палитра из обложки (как PaletteGenerator в мобильном):
+  // доминирующий цвет + контрастные цвета самой обложки. Пока грузится
+  // или если обложка однотонная/недоступна — фолбэк на жанр/хеш.
+  const coverKey = currentSong?.coverArt ?? null
+  const [coverPaletteState, setCoverPaletteState] = useState<{
+    key: string
+    palette: WavePalette
+  } | null>(null)
+  useEffect(() => {
+    if (!coverKey) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      const src = /^https?:/i.test(coverKey)
+        ? coverKey
+        : getSimpleCoverArtUrl(coverKey, 'song', '200')
+      void extractCoverPalette(src, themeAccentHex).then((palette) => {
+        if (!cancelled && palette) {
+          setCoverPaletteState({ key: coverKey, palette })
+        }
+      })
+    }, 240)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [coverKey, themeAccentHex])
+
+  const extractedCoverPalette =
+    coverPaletteState && coverPaletteState.key === coverKey
+      ? coverPaletteState.palette
+      : null
+
+  // 4-цветная палитра: реальные цвета обложки → жанр → хеш id.
   const wavePalette: WavePalette = useMemo(
     () =>
+      extractedCoverPalette ??
       paletteForTrack({
         cover: liveCover,
         genreColor: currentSong?.genre
@@ -975,9 +1012,16 @@ export default function NewHomepage() {
             ? getGenreColor(topGenres[0])
             : null,
         id: currentSong?.id,
-        themeAccent: isWaveDark ? '#38bdf8' : '#6d5efc',
+        themeAccent: themeAccentHex,
       }),
-    [liveCover, currentSong?.id, currentSong?.genre, topGenres[0], isWaveDark],
+    [
+      extractedCoverPalette,
+      liveCover,
+      currentSong?.id,
+      currentSong?.genre,
+      topGenres[0],
+      themeAccentHex,
+    ],
   )
 
   // SVG-капля получает три цвета из этой же палитры: цвет живёт внутри

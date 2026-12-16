@@ -129,6 +129,201 @@ function pensieveSeed(text: string): string {
   return text || 'kumaflow-wave'
 }
 
+/* ------------------------------------------------------ обложка: реальные цвета */
+
+interface CoverCandidate {
+  hex: string
+  h: number
+  s: number
+  l: number
+  weight: number
+}
+
+const coverPaletteCache = new Map<string, WavePalette | null>()
+
+function hueDistance(a: number, b: number): number {
+  const d = Math.abs(a - b) % 360
+  return d > 180 ? 360 - d : d
+}
+
+function normalizeCoverColor(c: { h: number; s: number; l: number }): string {
+  // Как мобильный _makeVivid: не даём цвету быть серым или почти чёрным,
+  // но сохраняем его собственный оттенок (без hue-сдвигов).
+  const s = clamp(Math.max(c.s, 0.56), 0.5, 0.9)
+  const l = clamp(c.l, 0.42, 0.64)
+  return hslToHex(c.h, s, l)
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    let done = false
+    const finish = (fn: () => void) => {
+      if (done) return
+      done = true
+      window.clearTimeout(timer)
+      fn()
+    }
+    const timer = window.setTimeout(
+      () => finish(() => reject(new Error('cover image timeout'))),
+      4000,
+    )
+    img.onload = () => finish(() => resolve(img))
+    img.onerror = () => finish(() => reject(new Error('cover image error')))
+    img.decoding = 'async'
+    img.src = src
+  })
+}
+
+async function computeCoverPalette(
+  src: string,
+  themeAccent?: string | null,
+): Promise<WavePalette | null> {
+  try {
+    const img = await loadImage(src)
+    if (!img.naturalWidth || !img.naturalHeight) return null
+    const SIZE = 48
+    const canvas = document.createElement('canvas')
+    canvas.width = SIZE
+    canvas.height = SIZE
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return null
+    ctx.drawImage(img, 0, 0, SIZE, SIZE)
+    let data: Uint8ClampedArray
+    try {
+      data = ctx.getImageData(0, 0, SIZE, SIZE).data
+    } catch {
+      // canvas tainted (CORS) — без реальных цветов, останется фолбэк
+      return null
+    }
+
+    // Группируем пиксели в 24 корзины по оттенку, отбрасываем серые/тёмные.
+    const buckets = new Map<
+      number,
+      { r: number; g: number; b: number; weight: number; h: number; s: number; l: number }
+    >()
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3]
+      if (a < 128) continue
+      const r = data[i] / 255
+      const g = data[i + 1] / 255
+      const b = data[i + 2] / 255
+      const [h, s, l] = rgbToHsl(r, g, b)
+      if (l < 0.08 || l > 0.92 || s < 0.14) continue
+      // Вес: насыщенные и средние по яркости заметнее для глаза
+      const weight = s * (0.55 + 0.45 * (1 - Math.abs(l - 0.5) * 2))
+      const key = Math.floor(h / 15) % 24
+      const bkt = buckets.get(key)
+      if (bkt) {
+        bkt.r += r
+        bkt.g += g
+        bkt.b += b
+        bkt.weight += weight
+        // средние h/s/l посчитаем позже из rgb
+      } else {
+        buckets.set(key, { r, g, b, weight, h, s, l })
+      }
+    }
+    if (buckets.size === 0) return null
+
+    const totalWeight = Array.from(buckets.values()).reduce(
+      (sum, b) => sum + b.weight,
+      0,
+    )
+    const candidates: CoverCandidate[] = Array.from(buckets.values())
+      .map((b) => {
+        const [h, s, l] = rgbToHsl(b.r / b.weight, b.g / b.weight, b.b / b.weight)
+        return {
+          hex: normalizeCoverColor({ h, s, l }),
+          h,
+          s,
+          l,
+          weight: b.weight / totalWeight,
+        }
+      })
+      .filter((c) => c.weight >= 0.015)
+      .sort((a, b) => b.weight * (0.5 + b.s) - a.weight * (0.5 + a.s))
+
+    if (candidates.length === 0) return null
+
+    const picked: CoverCandidate[] = [candidates[0]]
+    while (picked.length < 4) {
+      let best: CoverCandidate | null = null
+      let bestScore = -1
+      let bestMinDist = 0
+      for (const c of candidates) {
+        if (picked.some((p) => p.hex === c.hex && hueDistance(p.h, c.h) < 12)) {
+          continue
+        }
+        const minDist = Math.min(...picked.map((p) => hueDistance(p.h, c.h)))
+        if (minDist < 24) continue
+        const weightScore = Math.pow(Math.min(1, c.weight * 6), 0.5)
+        const score = weightScore * 0.55 + (minDist / 180) * 0.45
+        if (score > bestScore) {
+          bestScore = score
+          best = c
+          bestMinDist = minDist
+        }
+      }
+      if (!best || bestMinDist < 26) break
+      picked.push(best)
+    }
+
+    // Однотонные обложки не дают реального разнообразия — пусть сработает
+    // старый фолбэк со сдвигами оттенка.
+    if (picked.length < 2) return null
+
+    const colors: string[] = picked.map((c) => c.hex)
+
+    // Добиваем до 4 цветов: сдвиги от базового + акцент темы.
+    while (colors.length < 3) {
+      const base = parseHex(colors[0])!
+      const [h, s, l] = rgbToHsl(base[0], base[1], base[2])
+      colors.push(
+        normalizeCoverColor({
+          h: h + (colors.length === 1 ? 24 : -34),
+          s,
+          l,
+        }),
+      )
+    }
+    if (colors.length < 4) {
+      const base = parseHex(colors[0])!
+      const [h, s, l] = rgbToHsl(base[0], base[1], base[2])
+      const shifted = normalizeCoverColor({ h: h + 52, s, l })
+      colors.push(
+        themeAccent ? lerpHex(shifted, themeAccent, 0.3) : shifted,
+      )
+    }
+
+    return [colors[0], colors[1], colors[2], colors[3]] as WavePalette
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Реальная 4-цветная палитра из обложки (порт идеи мобильного
+ * PaletteGenerator): доминирующий цвет + до трёх контрастных по оттенку
+ * цветов с самой обложки. null — если обложка недоступна/однотонная,
+ * тогда вызывающий код использует старый фолбэк.
+ */
+export async function extractCoverPalette(
+  src: string | null | undefined,
+  themeAccent?: string | null,
+): Promise<WavePalette | null> {
+  if (!src) return null
+  const key = `${src}|${themeAccent ?? ''}`
+  if (coverPaletteCache.has(key)) return coverPaletteCache.get(key) ?? null
+  const palette = await computeCoverPalette(src, themeAccent)
+  coverPaletteCache.set(key, palette)
+  if (coverPaletteCache.size > 120) {
+    const first = coverPaletteCache.keys().next().value
+    if (first) coverPaletteCache.delete(first)
+  }
+  return palette
+}
+
 /** CSS-градиент из 4-х цветов для оверлея/капсул. */
 export function paletteGradient(
   palette: WavePalette,
