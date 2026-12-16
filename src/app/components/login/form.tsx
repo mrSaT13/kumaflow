@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Loader2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
@@ -113,6 +113,28 @@ export function LoginForm() {
       toast.error(t('toast.server.error'))
     }
   }
+
+  // Dev-режим: origin localhost отличается от file:// прод-сборки, поэтому
+  // localStorage пустой и форма просит пароль заново. В установленном плеере
+  // креды уже лежат в remote-control-config.json — поднимаем сессию из них.
+  const devSeedTried = useRef(false)
+  useEffect(() => {
+    if (devSeedTried.current || !import.meta.env.DEV) return
+    const seed = window.api?.devSeedCredentials
+    if (!seed) return
+    devSeedTried.current = true
+    void (async () => {
+      const creds = await seed().catch(() => null)
+      if (!creds?.url || !creds.username || !creds.password) return
+      await onSubmit({
+        url: creds.url,
+        username: creds.username,
+        password: creds.password,
+      })
+    })()
+    // onSubmit стабилен в рамках маунта формы; повторный запуск не нужен
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   return (
     <>

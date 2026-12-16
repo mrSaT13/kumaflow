@@ -42,6 +42,8 @@ export interface BrainState {
   /** 'brain' — мозг авторитетен, 'local' — решения принимает локальный ML. */
   mode: BrainMode
   baseUrl: string
+  /** Резервный URL KFB: при сетевой ошибке/5xx клиент сам переключается. */
+  altBaseUrl: string
   token: string
   userId: string | null
   /** Метка профиля от мозга: ISO-строка (wave.py отдаёт datetime, не число). */
@@ -57,6 +59,7 @@ export interface BrainState {
   setEnabled: (v: boolean) => void
   setMode: (v: BrainMode) => void
   setBaseUrl: (v: string) => void
+  setAltBaseUrl: (v: string) => void
   setToken: (v: string) => void
   setUserId: (v: string | null) => void
   setProfileVersion: (v: string | null) => void
@@ -73,6 +76,7 @@ export const useBrainStore = createWithEqualityFn<BrainState>()(
         enabled: false,
         mode: 'brain',
         baseUrl: '',
+        altBaseUrl: '',
         token: '',
         userId: null,
         profileVersion: null,
@@ -85,6 +89,7 @@ export const useBrainStore = createWithEqualityFn<BrainState>()(
         setEnabled: (v) => set((s) => { s.enabled = v }),
         setMode: (v) => set((s) => { s.mode = v }),
         setBaseUrl: (v) => set((s) => { s.baseUrl = v.trim() }),
+        setAltBaseUrl: (v) => set((s) => { s.altBaseUrl = v.trim() }),
         setToken: (v) => set((s) => { s.token = v.trim() }),
         setUserId: (v) => set((s) => { s.userId = v }),
         setProfileVersion: (v) => set((s) => { s.profileVersion = v }),
@@ -113,6 +118,7 @@ export const useBrainStore = createWithEqualityFn<BrainState>()(
         return {
           ...s,
           mode: s.mode === 'local' ? 'local' : 'brain',
+          altBaseUrl: typeof s.altBaseUrl === 'string' ? s.altBaseUrl : '',
           profileVersion:
             typeof s.profileVersion === 'string' ? s.profileVersion : null,
           lastWave: s.lastWave ?? null,

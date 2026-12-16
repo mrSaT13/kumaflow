@@ -234,7 +234,7 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
                 state.pages.hideRadiosSection = value
               })
             },
-            hideAudiobooksSection: HIDE_AUDIOBOOKS_SECTION ?? true,
+            hideAudiobooksSection: HIDE_AUDIOBOOKS_SECTION ?? false,
             setHideAudiobooksSection: (value) => {
               set((state) => {
                 state.pages.hideAudiobooksSection = value
@@ -282,7 +282,7 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
                 state.pages.hideGenresSection = value
               })
             },
-            hidePodcastsSection: true,
+            hidePodcastsSection: false,
             setHidePodcastsSection: (value) => {
               set((state) => {
                 state.pages.hidePodcastsSection = value
@@ -516,7 +516,7 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
       ),
     {
       name: 'app_store',
-      version: 3,
+      version: 4,
         migrate: (persistedState, version) => {
           // v1 → v2: разделы Библиотеки по умолчанию скрыты.
           // v2 → v3: секция «Для вас» тоже по умолчанию скрыта.
@@ -538,6 +538,12 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
             }
             if (state && version < 3 && state.pages) {
               state.pages.hideMlSection = true
+            }
+            // v4: Книги и Подкасты теперь видны по умолчанию (и в сайдбаре,
+            // и секциями на главной); тумблеры остаются в настройках сайдбара.
+            if (state && version < 4 && state.pages) {
+              state.pages.hidePodcastsSection = false
+              state.pages.hideAudiobooksSection = false
             }
           } catch {
             /* ignore */

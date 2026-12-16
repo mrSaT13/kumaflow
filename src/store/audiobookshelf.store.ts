@@ -13,7 +13,10 @@ export interface AudiobookshelfConfig {
 
 interface AudiobookshelfStore {
   config: AudiobookshelfConfig
-  
+  /** Интеграция Audiobookshelf включена на KumaFlow Brain (режим «через мозг»). */
+  brainAvailable: boolean
+  lastBrainProbe: number
+
   // Actions
   setEnabled: (enabled: boolean) => void
   setUrl: (url: string) => void
@@ -21,7 +24,10 @@ interface AudiobookshelfStore {
   setConnected: (connected: boolean) => void
   setLastSync: (date: string) => void
   resetConfig: () => void
-  
+  setBrainAvailable: (available: boolean) => void
+  /** Проверить /api/audiobooks/home у мозга (не чаще раза в 30с без force). */
+  refreshBrainAvailability: (force?: boolean) => Promise<void>
+
   // Test connection
   testConnection: () => Promise<boolean>
 }
@@ -39,6 +45,40 @@ export const useAudiobookshelfStore = createWithEqualityFn<AudiobookshelfStore>(
       devtools(
         immer((set, get) => ({
           config: defaultConfig,
+          brainAvailable: false,
+          lastBrainProbe: 0,
+
+          setBrainAvailable: (available: boolean) => {
+            set((state) => {
+              state.brainAvailable = available
+            })
+          },
+
+          refreshBrainAvailability: async (force = false) => {
+            const now = Date.now()
+            const st = get()
+            if (!force && now - (st.lastBrainProbe || 0) < 30000) return
+            set((state) => {
+              state.lastBrainProbe = now
+            })
+            try {
+              const [{ brainGet }, { isBrainActive }] = await Promise.all([
+                import('@/service/brain-client'),
+                import('@/store/brain.store'),
+              ])
+              if (!isBrainActive()) {
+                get().setBrainAvailable(false)
+                return
+              }
+              // brainGet вернёт null при сети/ошибке/бэкоффе — не мигаем
+              const res = await brainGet<{ available?: boolean }>(
+                '/api/audiobooks/home?limit=1',
+              )
+              if (res) get().setBrainAvailable(res.available === true)
+            } catch {
+              /* оставляем прежнее состояние */
+            }
+          },
 
           setEnabled: (enabled: boolean) => {
             set((state) => {

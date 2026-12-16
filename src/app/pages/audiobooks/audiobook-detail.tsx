@@ -5,7 +5,23 @@ import { useAudiobookshelf } from '@/store/audiobookshelf.store'
 import { usePlayerActions, usePlayerSonglist, usePlayerIsPlaying } from '@/store/player.store'
 import { toast } from 'react-toastify'
 import { Button } from '@/app/components/ui/button'
-import { ArrowLeft, Play, Pause, BookOpen, Settings, AlertCircle } from 'lucide-react'
+import {
+  AlertCircle,
+  ArrowLeft,
+  BookOpen,
+  BookText,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  ListMusic,
+  Loader2,
+  Mic,
+  Pause,
+  Play,
+  Settings,
+  Tag,
+  User,
+} from 'lucide-react'
 import { useAppStore } from '@/store/app.store'
 import styles from './audiobook-detail.module.css'
 
@@ -28,11 +44,14 @@ interface AudiobookDetail extends Audiobook {
 export default function AudiobookDetail() {
   const { bookId } = useParams<{ bookId: string }>()
   const navigate = useNavigate()
-  const { config } = useAudiobookshelf()
-  const { setSongList, clearPlayerState, setIsPlaying: setPlayerIsPlaying } = usePlayerActions()
+  const { config, brainAvailable, refreshBrainAvailability } = useAudiobookshelf()
+  const { setSongList, clearPlayerState, setPlayingState: setPlayerIsPlaying } = usePlayerActions()
   const { currentSong } = usePlayerSonglist()
   const playerIsPlaying = usePlayerIsPlaying()
   const api = getAudiobookshelfApi()
+  const isAvailable =
+    (config.enabled && config.isConnected && !!config.url && !!config.apiKey) ||
+    brainAvailable
 
   const [book, setBook] = useState<AudiobookDetail | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -56,29 +75,33 @@ export default function AudiobookDetail() {
 
   // Загрузка деталей книги
   useEffect(() => {
+    void refreshBrainAvailability()
+  }, [])
+
+  useEffect(() => {
     if (bookId) {
       // Если интеграция не включена - редирект на настройки
-      if (!config.enabled) {
-        toast.info('📚 Сначала настройте Audiobookshelf')
+      if (!config.enabled && !brainAvailable) {
+        toast.info('Сначала настройте Audiobookshelf')
         navigate('/settings#audiobookshelf')
         return
       }
       
       // Если не подключено - показываем ошибку
-      if (!config.isConnected) {
+      if (!isAvailable) {
         return // Ошибка отобразится в UI
       }
       
       loadBookDetails(bookId)
     }
-  }, [bookId, config.enabled, config.isConnected])
+  }, [bookId, config.enabled, config.isConnected, brainAvailable, config.url, config.apiKey])
 
   const loadBookDetails = async (id: string) => {
     if (!bookId) return
 
     setIsLoading(true)
     try {
-      const data = await api.getAudiobookDetails(id)
+      const data = (await api.getAudiobookDetails(id)) as AudiobookDetail | null
       console.log('[AudiobookDetail] Loaded book:', data)
       console.log('[AudiobookDetail] Book progress:', data?.progress)
       console.log('[AudiobookDetail] Book tracks:', data?.tracks?.length)
@@ -122,13 +145,13 @@ export default function AudiobookDetail() {
     // Если книга уже играет - ставим на паузу через глобальный плеер
     if (isPlaying) {
       setPlayerIsPlaying(false)
-      toast.info('⏸️ Пауза')
+      toast.info('Пауза')
       return
     }
 
     try {
       setIsPlaying(true)
-      toast.info(`📖 Запуск: ${book.title}`)
+      toast.info(`Запуск: ${book.title}`)
 
       // Получаем сессию воспроизведения для получения URL всех глав
       const session: any = await api.getPlaybackSession(book.id)
@@ -145,9 +168,10 @@ export default function AudiobookDetail() {
 
       // Определяем с какой главы начать
       let startTrackIndex = 0
+      const currentTime = book.progress?.currentTime || 0
 
       // Если есть прогресс и треки - находим текущую главу
-      if (progress > 0 && book.tracks && book.tracks.length > 0) {
+      if (currentTime > 0 && book.tracks && book.tracks.length > 0) {
         let accumulatedTime = 0
         for (let i = 0; i < book.tracks.length; i++) {
           accumulatedTime += book.tracks[i].duration
@@ -159,16 +183,18 @@ export default function AudiobookDetail() {
       }
 
       // Создаём плейлист из ВСЕХ глав книги с РАЗНЫМИ URL
-      const playlist = []
+      const playlist: any[] = []
       if (session.audioTracks && session.audioTracks.length > 0) {
         // Используем audioTracks из сессии - у каждой главы свой URL
         for (let i = 0; i < session.audioTracks.length; i++) {
           const audioTrack = session.audioTracks[i]
-          const trackUrl = `${api.getBaseUrl()}${audioTrack.contentUrl}?token=${api.getApiKey()}`
+          const trackUrl =
+            audioTrack.streamUrl ||
+            `${api.getBaseUrl()}${audioTrack.contentUrl}?token=${api.getApiKey()}`
           
           playlist.push({
             id: `${book.id}-track-${i}`,
-            title: `${book.title} - Глава ${i + 1}`,
+            title: `${book.title} - ${audioTrack.title || `Глава ${i + 1}`}`,
             artist: book.author,
             album: book.series?.name || '',
             coverUrl: book.coverUrl,
@@ -179,6 +205,7 @@ export default function AudiobookDetail() {
               bookId: book.id,
               trackIndex: i,
               totalTracks: session.audioTracks.length,
+              fileStart: audioTrack.start,
             },
           })
         }
@@ -208,7 +235,7 @@ export default function AudiobookDetail() {
       // Запускаем через глобальный плеер с нужной главы
       setSongList(playlist, startTrackIndex)
       
-      toast.success(`📚 Добавлено глав: ${playlist.length}`, { type: 'success' })
+      toast.success(`Добавлено глав: ${playlist.length}`)
     } catch (error) {
       console.error('[AudiobookDetail] Play failed:', error)
       toast.error('Ошибка воспроизведения')
@@ -222,7 +249,7 @@ export default function AudiobookDetail() {
     try {
       setCurrentTrackIndex(trackIndex)
       setIsPlaying(true)
-      toast.info(`📖 Запуск главы ${trackIndex + 1}`)
+      toast.info(`Запуск главы ${trackIndex + 1}`)
 
       // Очищаем очередь перед запуском
       clearPlayerState()
@@ -266,7 +293,7 @@ export default function AudiobookDetail() {
   }
 
   // Если не подключено
-  if (!config.enabled || !config.isConnected) {
+  if (!isAvailable) {
     return (
       <div className={styles.container}>
         <div className={styles.error}>
@@ -296,7 +323,7 @@ export default function AudiobookDetail() {
     return (
       <div className={styles.container}>
         <div className={styles.loading}>
-          <div className="animate-spin text-4xl">⏳</div>
+          <Loader2 className="mx-auto h-10 w-10 animate-spin" />
           <p>Загрузка книги...</p>
         </div>
       </div>
@@ -358,7 +385,7 @@ export default function AudiobookDetail() {
             )}
 
             <p className={styles.author}>
-              📝 {book.author}
+              <User className="inline h-4 w-4 align-[-2px]" /> {book.author}
               {book.author && (
                 <button 
                   className={styles.authorButton}
@@ -370,25 +397,42 @@ export default function AudiobookDetail() {
                   }}
                   title="Все книги автора"
                 >
-                  📖
+                  <BookOpen className="h-4 w-4" />
                 </button>
               )}
             </p>
             
             {book.narrator && (
-              <p className={styles.narrator}>🎙️ {book.narrator}</p>
+              <p className={styles.narrator}>
+                <Mic className="mr-1 inline h-3.5 w-3.5" />
+                {book.narrator}
+              </p>
             )}
 
             <div className={styles.meta}>
-              <span>⏱️ {formatDuration(book.duration)}</span>
-              {book.publishedYear && <span>📅 {book.publishedYear}</span>}
+              <span>
+                <Clock className="mr-1 inline h-3.5 w-3.5" />
+                {formatDuration(book.duration)}
+              </span>
+              {book.publishedYear && (
+                <span>
+                  <Calendar className="mr-1 inline h-3.5 w-3.5" />
+                  {book.publishedYear}
+                </span>
+              )}
               {book.genres.length > 0 && (
-                <span>🏷️ {book.genres.join(', ')}</span>
+                <span>
+                  <Tag className="mr-1 inline h-3.5 w-3.5" />
+                  {book.genres.join(', ')}
+                </span>
               )}
             </div>
 
             {isFinished && (
-              <div className={styles.finishedBadge}>✓ Прочитано</div>
+              <div className={styles.finishedBadge}>
+                <CheckCircle2 className="mr-1 inline h-4 w-4" />
+                Прочитано
+              </div>
             )}
 
             {/* Прогресс чтения */}
@@ -445,7 +489,8 @@ export default function AudiobookDetail() {
                     }
                   }}
                 >
-                  📖 С последней главы
+                  <BookOpen className="mr-1 inline h-4 w-4" />
+                  С последней главы
                 </button>
               )}
             </div>
@@ -461,7 +506,10 @@ export default function AudiobookDetail() {
         {/* Описание */}
         {book.description && (
           <div className={styles.section}>
-            <h2 className={styles.sectionTitle}>📖 Описание</h2>
+            <h2 className={styles.sectionTitle}>
+              <BookText className="mr-2 inline h-5 w-5" />
+              Описание
+            </h2>
             <p className={styles.description}>{book.description}</p>
           </div>
         )}
@@ -469,7 +517,10 @@ export default function AudiobookDetail() {
         {/* Треки/Главы */}
         {book.tracks && book.tracks.length > 0 && (
           <div className={styles.section}>
-            <h2 className={styles.sectionTitle}>📚 Главы ({book.tracks.length})</h2>
+            <h2 className={styles.sectionTitle}>
+              <ListMusic className="mr-2 inline h-5 w-5" />
+              Главы ({book.tracks.length})
+            </h2>
             <div className={styles.trackList}>
               {book.tracks.map((track, index) => (
                 <button

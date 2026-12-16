@@ -14,6 +14,36 @@ const buffer: BrainEvent[] = []
 let flushTimer: ReturnType<typeof setInterval> | null = null
 let lastSeekPos = 0
 
+/**
+ * Книги и подкасты не должны загрязнять вкус/историю/рекомендации мозга.
+ * ID таких треков запоминаем при загрузке очереди и глушим все события.
+ */
+const nonMusicTrackIds = new Set<string>()
+
+export function markNonMusicTracks(
+  songs: Array<{ id?: string; isAudiobook?: boolean; isPodcast?: boolean; isLocal?: boolean; mediaType?: string }> | undefined | null,
+) {
+  if (!Array.isArray(songs)) return
+  for (const s of songs) {
+    if (!s?.id) continue
+    const nonMusic =
+      !!s.isAudiobook ||
+      !!s.isPodcast ||
+      s.mediaType === 'podcast' ||
+      s.mediaType === 'audiobook' ||
+      s.isLocal === true
+    if (nonMusic) nonMusicTrackIds.add(s.id)
+  }
+  if (nonMusicTrackIds.size > 2000) {
+    const first = nonMusicTrackIds.values().next().value
+    if (first) nonMusicTrackIds.delete(first)
+  }
+}
+
+export function isNonMusicTrack(id: string): boolean {
+  return nonMusicTrackIds.has(id)
+}
+
 // Кольцо последних событий для waveContinue (recent_events):
 // переживает флаши буфера, чтобы добивка волны знала
 // "только что скипнул/завершил". Только клиент, сервер уже умеет.
@@ -88,6 +118,7 @@ function updatePosition(sample: BrainPlaybackSample) {
 }
 
 export function noteBrainPlaybackPlay(sample: BrainPlaybackSample): boolean {
+  if (isNonMusicTrack(sample.trackId)) return false
   const currentTime = readPosition(sample.currentTime)
   const startedNewTrack = activeTrackId !== sample.trackId
   if (startedNewTrack) startNewPlay(sample.trackId, currentTime)
@@ -98,6 +129,7 @@ export function noteBrainPlaybackPlay(sample: BrainPlaybackSample): boolean {
 }
 
 export function noteBrainPlaybackSample(sample: BrainPlaybackSample) {
+  if (isNonMusicTrack(sample.trackId)) return
   const currentTime = readPosition(sample.currentTime)
   if (activeTrackId !== sample.trackId) startNewPlay(sample.trackId, currentTime)
 
@@ -114,6 +146,7 @@ export function noteBrainPlaybackSample(sample: BrainPlaybackSample) {
 }
 
 export function noteBrainPlaybackEnd(sample: BrainPlaybackSample) {
+  if (isNonMusicTrack(sample.trackId)) return
   const currentTime = readPosition(sample.currentTime)
   if (activeTrackId !== sample.trackId) startNewPlay(sample.trackId, currentTime)
 
@@ -128,12 +161,14 @@ export function noteBrainPlaybackEnd(sample: BrainPlaybackSample) {
 }
 
 export function noteBrainPlaybackPause(sample: BrainPlaybackSample) {
+  if (isNonMusicTrack(sample.trackId)) return
   if (activeTrackId !== sample.trackId) startNewPlay(sample.trackId, readPosition(sample.currentTime))
   updatePosition(sample)
   lastContentTime = readPosition(sample.currentTime)
 }
 
 export function noteBrainPlaybackSeek(sample: BrainPlaybackSample) {
+  if (isNonMusicTrack(sample.trackId)) return
   if (activeTrackId !== sample.trackId) startNewPlay(sample.trackId, readPosition(sample.currentTime))
   updatePosition(sample)
   lastContentTime = readPosition(sample.currentTime)
@@ -161,6 +196,7 @@ export function getRecentBrainEvents(radioSessionId?: string | null): BrainEvent
 
 export function queueBrainEvent(e: BrainEvent) {
   if (!isBrainActive()) return
+  if (isNonMusicTrack(e.track_id)) return
 
   const telemetry = activeTrackId === e.track_id ? getBrainPlaybackTelemetry(e.track_id) : {}
   const radio = getRadioSessionContext(e.track_id)

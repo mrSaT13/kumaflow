@@ -8,15 +8,18 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { getAudiobookshelfApi, type Audiobook } from '@/service/audiobookshelf-api'
 import { useAudiobookshelf } from '@/store/audiobookshelf.store'
 import { toast } from 'react-toastify'
-import { ArrowLeft, BookOpen, User } from 'lucide-react'
+import { ArrowLeft, BookOpen, Library, Play, User } from 'lucide-react'
 import type { ISong } from '@/types/responses/song'
 import styles from './author-detail.module.css'
 
 export default function AudiobookAuthor() {
   const { authorId, authorName } = useParams<{ authorId: string; authorName: string }>()
   const navigate = useNavigate()
-  const { config } = useAudiobookshelf()
+  const { config, brainAvailable, refreshBrainAvailability } = useAudiobookshelf()
   const api = getAudiobookshelfApi()
+  const isAvailable =
+    (config.enabled && config.isConnected && !!config.url && !!config.apiKey) ||
+    brainAvailable
 
   const [books, setBooks] = useState<Audiobook[]>([])
   const [isLoading, setIsLoading] = useState(false)
@@ -24,14 +27,17 @@ export default function AudiobookAuthor() {
 
   // Загрузка книг автора
   useEffect(() => {
-    if (!config.enabled || !config.isConnected) {
-      toast.info('📚 Сначала настройте Audiobookshelf')
-      navigate('/settings#audiobookshelf')
+    void refreshBrainAvailability()
+    if (!isAvailable) {
+      if (!config.enabled && !brainAvailable) {
+        toast.info('Сначала настройте Audiobookshelf')
+        navigate('/settings#audiobookshelf')
+      }
       return
     }
 
     loadAuthorBooks()
-  }, [authorId, config.enabled, config.isConnected])
+  }, [authorId, config.enabled, config.isConnected, brainAvailable, config.url, config.apiKey])
 
   const loadAuthorBooks = async () => {
     if (!authorId) return
@@ -40,14 +46,7 @@ export default function AudiobookAuthor() {
     try {
       // Получаем список всех книг и фильтруем по автору
       const libraries = await api.getLibraries()
-      if (libraries.length === 0) {
-        toast.error('Библиотеки не найдены')
-        setIsLoading(false)
-        return
-      }
-
-      // Получаем книги из первой библиотеки
-      const allBooks = await api.getAudiobooks(libraries[0].id)
+      const allBooks = await api.getAudiobooks(libraries[0]?.id || '')
       
       // Фильтруем по автору (сравниваем по имени)
       const authorBooks = allBooks.filter(book => 
@@ -120,7 +119,7 @@ export default function AudiobookAuthor() {
 
       setSongList([bookAsTrack], 0)
       setPlayingState(true)
-      toast.success(`▶️ ${book.title}`)
+      toast.success(`Запуск: ${book.title}`)
     } catch (error) {
       console.error('[AudiobookAuthor] Play error:', error)
       toast.error('Ошибка воспроизведения')
@@ -150,7 +149,10 @@ export default function AudiobookAuthor() {
             <User className="w-16 h-16" />
           </div>
           <h1 className={styles.authorName}>{authorDisplayName}</h1>
-          <p className={styles.bookCount}>📚 {books.length} {getBookCountText(books.length)}</p>
+          <p className={styles.bookCount}>
+            <Library className="mr-1 inline h-4 w-4" />
+            {books.length} {getBookCountText(books.length)}
+          </p>
         </div>
 
         {/* Список книг */}
@@ -183,7 +185,8 @@ export default function AudiobookAuthor() {
                     className={styles.playButton}
                     onClick={() => handlePlayBook(book)}
                   >
-                    ▶️ Слушать
+                    <Play className="mr-1 inline h-4 w-4" />
+                    Слушать
                   </button>
                 </div>
               </div>

@@ -24,9 +24,7 @@ import {
   Play,
   Settings,
   Smartphone,
-  Sparkles,
   Star,
-  TrendingUp,
   X,
   Zap,
 } from 'lucide-react'
@@ -91,12 +89,16 @@ import { useThemeStore } from '@/store/theme.store'
 import { useHomepageSettings, withWaveDefaults } from '@/store/homepage.store'
 import { WaveBlob } from '@/app/components/home/wave-blob'
 import {
-  buildWaveTrio,
   KumaWaveBackground,
   type WaveTrio,
 } from '@/app/components/home/kuma-wave-background'
 import { KumaWaveHero } from '@/app/components/home/kuma-wave-hero'
 import { BrainCatalogBlock } from '@/app/components/home/brain-catalog'
+import { NewReleasesBlock } from '@/app/components/home/new-releases-block'
+import { AudiobooksWidget } from '@/app/components/home/audiobooks-widget'
+import { PodcastsWidget } from '@/app/components/home/podcasts-widget'
+import { GenreCarousel } from '@/app/components/home/genre-carousel'
+import { QuickCapsules, CapsuleCover } from '@/app/components/home/quick-capsules'
 import {
   clearActiveCatalogCard,
   fetchBrainCatalog,
@@ -106,6 +108,7 @@ import {
   type BrainCatalogCard,
 } from '@/service/brain-catalog'
 import { VibeWaveBackground } from '@/app/components/home/vibe-wave-background'
+import { paletteForTrack, type WavePalette } from '@/features/wave/palette'
 import type { ISong } from '@/types/responses/song'
 import { generateCSSGradient, getGenreColor } from '@/utils/genreColors'
 import { isDarkTheme } from '@/utils/theme'
@@ -158,101 +161,6 @@ const GRADIENT_ANIMATION = `
     50% { box-shadow: 0 0 20px rgba(139, 92, 246, 0.4); }
   }
 `
-
-interface GenreButtonProps {
-  genre: string
-  songCount: number
-  onClick: () => void
-  isGenerating: boolean
-}
-
-function GenreButton({
-  genre,
-  songCount,
-  onClick,
-  isGenerating,
-}: GenreButtonProps) {
-  const gradientIndex = genre.length % 8
-  const gradients = [
-    'from-red-500 via-red-400 to-orange-400',
-    'from-pink-500 via-purple-500 to-indigo-500',
-    'from-blue-500 via-cyan-500 to-teal-500',
-    'from-emerald-500 via-green-500 to-lime-500',
-    'from-amber-500 via-orange-500 to-red-500',
-    'from-purple-500 via-violet-500 to-purple-600',
-    'from-slate-500 via-gray-500 to-zinc-600',
-    'from-cyan-500 via-blue-500 to-indigo-600',
-  ]
-
-  return (
-    <button
-      onClick={onClick}
-      disabled={isGenerating}
-      className="relative rounded-xl overflow-hidden aspect-square shadow-sm hover:shadow-lg transition-all duration-300 hover:scale-[1.05] disabled:opacity-50 disabled:cursor-not-allowed group"
-    >
-      <div
-        className={`absolute inset-0 bg-gradient-to-br ${gradients[gradientIndex]} transition-transform duration-300 group-hover:scale-110`}
-      />
-      <div className="absolute inset-0 bg-black/10 group-hover:bg-black/20 transition-colors" />
-      <div className="relative p-3 flex flex-col items-center justify-center h-full text-white">
-        <span className="text-sm font-bold text-center line-clamp-2 drop-shadow-sm">
-          {genre}
-        </span>
-        {songCount > 0 && (
-          <span className="text-xs opacity-80 mt-1">{songCount}+</span>
-        )}
-      </div>
-      <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition-all duration-300">
-        <Play className="w-8 h-8 text-white drop-shadow-lg fill-white" />
-      </div>
-    </button>
-  )
-}
-
-interface QuickAccessCardProps {
-  icon: React.ReactNode
-  label: string
-  subtitle?: string
-  route: string
-  gradient: string
-}
-
-function QuickAccessCard({
-  icon,
-  label,
-  subtitle,
-  route,
-  gradient,
-}: QuickAccessCardProps) {
-  const navigate = useNavigate()
-  const t = useThemeClasses()
-
-  return (
-    <button
-      onClick={() => navigate(route)}
-      className={`glass-card relative flex items-center gap-4 p-4 rounded-2xl ${t.cardBg} border shadow-sm hover:shadow-xl transition-all duration-300 hover:scale-[1.02] hover:-translate-y-0.5 text-left group overflow-hidden ${t.cardHover}`}
-    >
-      <div
-        className={`p-3 rounded-2xl bg-gradient-to-br ${gradient} text-white group-hover:scale-110 transition-transform duration-300 shadow-md`}
-      >
-        {icon}
-      </div>
-      <div className="flex-1 min-w-0">
-        <span className={`font-semibold block truncate ${t.text.primary}`}>
-          {label}
-        </span>
-        {subtitle && (
-          <span className={`text-xs mt-0.5 block ${t.text.secondary}`}>
-            {subtitle}
-          </span>
-        )}
-      </div>
-      <ChevronRight
-        className={`w-5 h-5 group-hover:translate-x-1 transition-all ${t.text.muted}`}
-      />
-    </button>
-  )
-}
 
 interface MLPlaylistCardProps {
   title: string
@@ -849,6 +757,9 @@ export default function NewHomepage() {
   // Каталог волн KFB: готовые карточки (эпохи/настроения/занятия/тренды).
   // Если мозг выключен или недоступен — блока нет, остаются локальные карточки.
   const [brainCatalog, setBrainCatalog] = useState<BrainCatalog | null>(null)
+  const hasBrainCatalog =
+    !!brainCatalog && (brainCatalog.sections?.length ?? 0) > 0
+
   useEffect(() => {
     let alive = true
     if (!isBrainActive()) return
@@ -1009,6 +920,8 @@ export default function NewHomepage() {
   }
 
   const { settings: playlistSettings } = useMLPlaylists()
+  const hideAudiobooksSection = useAppStore((s) => s.pages.hideAudiobooksSection)
+  const hidePodcastsSection = useAppStore((s) => s.pages.hidePodcastsSection)
   const themeClasses = useThemeClasses()
   const { streakOnHome } = useDopamineSettings()
 
@@ -1030,6 +943,13 @@ export default function NewHomepage() {
   const songId = currentSong?.id
   const [coverStale, setCoverStale] = useState(true)
   const songRef = useRef(songId)
+  // 240 мс дебаунс метаданных трека (порт мобильной 3.7.89): при быстром
+  // перещёлкивании волна не перекрашивается под каждый промежуточный трек.
+  const [settledSongId, setSettledSongId] = useState(songId)
+  useEffect(() => {
+    const t = setTimeout(() => setSettledSongId(songId), 240)
+    return () => clearTimeout(t)
+  }, [songId])
   useEffect(() => {
     if (songRef.current !== songId) {
       songRef.current = songId
@@ -1039,14 +959,30 @@ export default function NewHomepage() {
   useEffect(() => {
     setCoverStale(false)
   }, [currentSongColor])
-  const liveCover = coverStale ? null : currentSongColor
+  const liveCover =
+    settledSongId === songId && !coverStale ? currentSongColor : null
   const isWaveDark = themeClasses.isDark
-  const waveColors: WaveTrio | undefined =
-    buildWaveTrio(liveCover, isWaveDark) ??
-    buildWaveTrio(
-      currentSong?.genre ? getGenreColor(currentSong.genre) : topGenres[0] ? getGenreColor(topGenres[0]) : null,
-      isWaveDark,
-    )
+
+  // 4-цветная палитра волны (порт мобильной 3.7.88): обложка → жанр → хеш id.
+  // Четвёртый слот подмешивает акцент темы — волна не выглядит однотонной.
+  const wavePalette: WavePalette = useMemo(
+    () =>
+      paletteForTrack({
+        cover: liveCover,
+        genreColor: currentSong?.genre
+          ? getGenreColor(currentSong.genre)
+          : topGenres[0]
+            ? getGenreColor(topGenres[0])
+            : null,
+        id: currentSong?.id,
+        themeAccent: isWaveDark ? '#38bdf8' : '#6d5efc',
+      }),
+    [liveCover, currentSong?.id, currentSong?.genre, topGenres[0], isWaveDark],
+  )
+
+  // SVG-капля получает три цвета из этой же палитры: цвет живёт внутри
+  // анимации, а не отдельными пятнами поверх неё.
+  const waveColors: WaveTrio = [wavePalette[0], wavePalette[1], wavePalette[2]]
 
   // Приветствие по времени суток + имя пользователя
   const hour = new Date().getHours()
@@ -1105,6 +1041,119 @@ export default function NewHomepage() {
     staleTime: 1000 * 60 * 30,
   })
   const randomSongs = randomSongsData ?? EMPTY_ARR
+
+  // Обложки капсул под hero — меняются от действий: лайки/история/новинки.
+  const likedCoverIds = useMemo(() => {
+    const rated = Object.entries(ratings)
+      .filter(([, r]) => r.like === true)
+      .sort(
+        (a, b) =>
+          new Date(b[1].lastPlayed ?? 0).getTime() -
+          new Date(a[1].lastPlayed ?? 0).getTime(),
+      )
+      .map(([id]) => id)
+    const liked = (profile.likedSongs ?? []).filter(
+      (id) => !rated.includes(id),
+    )
+    return [...rated, ...liked].slice(0, 2)
+  }, [ratings, profile.likedSongs])
+  const { data: likedCapsuleSongs } = useQuery({
+    queryKey: ['capsule-liked-covers', likedCoverIds.join(',')],
+    enabled: likedCoverIds.length > 0,
+    staleTime: 1000 * 60,
+    queryFn: async () => {
+      const loaded = await Promise.all(
+        likedCoverIds.map((id) =>
+          subsonic.songs.getSong(id).catch(() => null),
+        ),
+      )
+      return loaded.filter((s): s is ISong => !!s)
+    },
+  })
+  const likedCapsuleCovers = (
+    likedCapsuleSongs && likedCapsuleSongs.length > 0
+      ? likedCapsuleSongs
+      : navidromeStarredSongs
+  )
+    .slice(0, 2)
+    .map((s) => getSimpleCoverArtUrl(s.coverArt, 'song', '150'))
+
+  // История: последние прослушанные из ML-рейтингов.
+  const historyCoverIds = useMemo(
+    () =>
+      Object.entries(ratings)
+        .filter(([, r]) => r.lastPlayed && (r.playCount ?? 0) > 0)
+        .sort(
+          (a, b) =>
+            new Date(b[1].lastPlayed ?? 0).getTime() -
+            new Date(a[1].lastPlayed ?? 0).getTime(),
+        )
+        .slice(0, 2)
+        .map(([id]) => id),
+    [ratings],
+  )
+  const { data: historyCapsuleSongs } = useQuery({
+    queryKey: ['capsule-history-covers', historyCoverIds.join(',')],
+    enabled: historyCoverIds.length > 0,
+    staleTime: 1000 * 60,
+    queryFn: async () => {
+      const loaded = await Promise.all(
+        historyCoverIds.map((id) =>
+          subsonic.songs.getSong(id).catch(() => null),
+        ),
+      )
+      return loaded.filter((s): s is ISong => !!s)
+    },
+  })
+
+  // Подборки по действиям: частые (Для вас), свежие (Тренды), недавние (История).
+  const { data: capsuleAlbums } = useQuery({
+    queryKey: ['capsule-action-albums'],
+    staleTime: 1000 * 60,
+    queryFn: async () => {
+      const [frequent, newest, recent] = await Promise.all([
+        subsonic.albums
+          .getAlbumList({ type: 'frequent', size: 2 })
+          .catch(() => null),
+        subsonic.albums
+          .getAlbumList({ type: 'newest', size: 2 })
+          .catch(() => null),
+        subsonic.albums
+          .getAlbumList({ type: 'recent', size: 2 })
+          .catch(() => null),
+      ])
+      return {
+        frequent: frequent?.list ?? [],
+        newest: newest?.list ?? [],
+        recent: recent?.list ?? [],
+      }
+    },
+  })
+  const albumCover = (album: { coverArt?: string } | undefined) =>
+    album ? getSimpleCoverArtUrl(album.coverArt, 'album', '150') : undefined
+  const historyCapsuleCovers = (
+    historyCapsuleSongs && historyCapsuleSongs.length > 0
+      ? historyCapsuleSongs
+      : capsuleAlbums?.recent ?? []
+  )
+    .slice(0, 2)
+    .map((item) =>
+      getSimpleCoverArtUrl(
+        (item as { coverArt?: string }).coverArt,
+        'song',
+        '150',
+      ),
+    )
+  const forYouCapsuleCovers = (capsuleAlbums?.frequent ?? [])
+    .slice(0, 2)
+    .map((a) => albumCover(a))
+  const trendCapsuleCovers = (
+    capsuleAlbums?.newest?.length
+      ? capsuleAlbums.newest
+      : randomSongs.map((s) => ({ coverArt: s.coverArt }))
+  )
+    .slice(0, 2)
+    .map((a) => getSimpleCoverArtUrl(a.coverArt, 'album', '150'))
 
   // Вычисляем уникальных артистов
   const [artistsToUse, setArtistsToUse] = useState<any[]>([])
@@ -1542,9 +1591,14 @@ export default function NewHomepage() {
       {/* Hero секция */}
       <div
         className="relative w-full pb-8"
-        style={{ backgroundColor: 'var(--theme-background-alternate)' }}
+        style={{
+          backgroundColor:
+            waveCentered && waveLayout === 'v3'
+              ? 'transparent'
+              : 'var(--theme-background-alternate)',
+        }}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
           <div className="flex items-center justify-between mb-6">
             <div>
               <p
@@ -1591,12 +1645,18 @@ export default function NewHomepage() {
 
           {/* Карточка "Моя волна" */}
           <div
-            className="relative rounded-3xl overflow-hidden shadow-xl group"
+            className={
+              waveCentered && waveLayout === 'v3'
+                ? 'relative group overflow-visible'
+                : 'relative rounded-3xl overflow-hidden shadow-xl group'
+            }
             onMouseEnter={() => setWaveHover(true)}
             onMouseLeave={() => setWaveHover(false)}
             style={
               waveCentered
-                ? { background: isWaveDark ? '#141A26' : '#F1F2F6' }
+                ? waveLayout === 'v3'
+                  ? { background: 'transparent' }
+                  : { background: isWaveDark ? '#141A26' : '#F1F2F6' }
                 : {
                     background: myWaveGradient,
                     backgroundSize: '200% 200%',
@@ -1605,19 +1665,22 @@ export default function NewHomepage() {
             }
           >
             {waveCentered ? (
-              <div className="absolute inset-0">
-                {waveLayout === 'v3' ? (
-                  <div key="v3" className="absolute inset-0 transition-opacity duration-700 opacity-100">
+              <div className="absolute inset-0 overflow-visible">
+                {waveLayout === 'v3' && (
+                  <div key="v3" className="absolute inset-0 overflow-visible opacity-100">
                     <VibeWaveBackground
                       alive={waveAlive}
                       playing={isPlaying}
                       dark={isWaveDark}
                       accent={waveColors?.[0] ?? null}
+                      palette={wavePalette}
+                      bleed={0.18}
                       genre={currentSong?.genre ?? null}
                       excited={waveHover}
                     />
                   </div>
-                ) : (
+                )}
+                {waveLayout !== 'v3' && (
                   <div key="v2" className="absolute inset-0 transition-opacity duration-700 opacity-100">
                     <KumaWaveBackground
                       alive={waveAlive}
@@ -1632,27 +1695,17 @@ export default function NewHomepage() {
                 )}
                 {/* Уходящий слой: поверх нового, гаснет 700мс. Двойная
                     отрисовка только на время перехода. */}
-                {fxPrevLayout && fxPrevLayout !== waveLayout && (
+                {fxPrevLayout && fxPrevLayout !== waveLayout && fxPrevLayout !== 'v3' && (
                   <div className="absolute inset-0 transition-opacity duration-700 opacity-0 pointer-events-none">
-                    {fxPrevLayout === 'v3' ? (
-                      <VibeWaveBackground
-                        alive={waveAlive}
-                        playing={isPlaying}
-                        dark={isWaveDark}
-                        accent={waveColors?.[0] ?? null}
-                        genre={currentSong?.genre ?? null}
-                      />
-                    ) : (
-                      <KumaWaveBackground
-                        alive={waveAlive}
-                        playing={isPlaying}
-                        dark={isWaveDark}
-                        colors={waveColors}
-                        genre={currentSong?.genre}
-                        effects={waveHeroSettings.effects}
-                        lines={waveHeroSettings.lines}
-                      />
-                    )}
+                    <KumaWaveBackground
+                      alive={waveAlive}
+                      playing={isPlaying}
+                      dark={isWaveDark}
+                      colors={waveColors}
+                      genre={currentSong?.genre}
+                      effects={waveHeroSettings.effects}
+                      lines={waveHeroSettings.lines}
+                    />
                   </div>
                 )}
               </div>
@@ -1811,10 +1864,71 @@ export default function NewHomepage() {
         </div>
       </div>
 
+      {/* Капсулы быстрого доступа под hero — как в Яндекс Музыке */}
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+        <QuickCapsules
+          items={[
+            {
+              id: 'for-you',
+              title: 'Для вас',
+              subtitle: 'Персональные рекомендации',
+              active: true,
+              onClick: () => navigate('/ml/for-you'),
+              covers: (
+                <>
+                  <CapsuleCover src={forYouCapsuleCovers[0]} />
+                  <CapsuleCover src={forYouCapsuleCovers[1]} />
+                </>
+              ),
+            },
+            {
+              id: 'trends',
+              title: 'Тренды',
+              subtitle: 'Популярное сейчас',
+              onClick: () => navigate('/ml/discover'),
+              covers: (
+                <>
+                  <CapsuleCover src={trendCapsuleCovers[0]} />
+                  <CapsuleCover src={trendCapsuleCovers[1]} />
+                </>
+              ),
+            },
+            {
+              id: 'favorites',
+              title: 'Мне нравится',
+              subtitle: `${likedCount} треков`,
+              onClick: () => navigate('/library/favorites'),
+              covers: (
+                <>
+                  <CapsuleCover
+                    src={likedCapsuleCovers[0]}
+                    icon={<Heart className="h-5 w-5 text-white" />}
+                  />
+                </>
+              ),
+            },
+            {
+              id: 'history',
+              title: 'История',
+              subtitle: 'Недавно прослушанные',
+              onClick: () => navigate('/history'),
+              covers: (
+                <>
+                  <CapsuleCover
+                    src={historyCapsuleCovers[0]}
+                    icon={<History className="h-5 w-5 text-white" />}
+                  />
+                </>
+              ),
+            },
+          ]}
+        />
+      </div>
+
       {/* Основной контент */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-10">
-        {/* Каталог готовых волн KFB (сервер) */}
-        {brainCatalog && (brainCatalog.sections?.length ?? 0) > 0 && (
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-10">
+        {/* Каталог готовых волн KFB (сервер). */}
+        {hasBrainCatalog && brainCatalog && (
           <BrainCatalogBlock
             catalog={brainCatalog}
             busyId={isGenerating}
@@ -1822,47 +1936,19 @@ export default function NewHomepage() {
           />
         )}
 
-        {/* Быстрый доступ */}
-        <div>
-          <h2
-            className="text-xl font-bold mb-4"
-            style={{ color: 'var(--theme-foreground)' }}
-          >
-            Быстрый доступ
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <QuickAccessCard
-              icon={<Sparkles className="w-6 h-6" />}
-              label="Для вас"
-              subtitle="Персональные рекомендации"
-              route="/ml/for-you"
-              gradient={CARD_GRADIENTS.forYou}
-            />
-            <QuickAccessCard
-              icon={<TrendingUp className="w-6 h-6" />}
-              label="Тренды"
-              subtitle="Популярное сейчас"
-              route="/ml/discover"
-              gradient={CARD_GRADIENTS.trends}
-            />
-            <QuickAccessCard
-              icon={<Heart className="w-6 h-6" />}
-              label="Любимое"
-              subtitle={`${likedCount} треков`}
-              route="/library/favorites"
-              gradient={CARD_GRADIENTS.favorites}
-            />
-            <QuickAccessCard
-              icon={<History className="w-6 h-6" />}
-              label="История"
-              subtitle="Недавно прослушанные"
-              route="/history"
-              gradient={CARD_GRADIENTS.history}
-            />
-          </div>
-        </div>
+        {/* Новые релизы на реальных данных (уведомления KFB / новые альбомы) */}
+        <NewReleasesBlock />
 
-        {/* ML Рекомендации (вместо "Свели в AI-сет") */}
+        {/* Продолжить слушать · Книги (Audiobookshelf / через мозг) */}
+        {!hideAudiobooksSection && <AudiobooksWidget />}
+
+        {/* Подкасты (локальные RSS + мобильный каталог) */}
+        {!hidePodcastsSection && <PodcastsWidget />}
+
+        {/* ML Рекомендации: с включённым KFB эти плейлисты живут в «Для вас»
+            (/ml/for-you), а на главной их заменяет каталог «Волн». Без мозга
+            блок остаётся локальным фолбэком — как раньше. */}
+        {!hasBrainCatalog && (
         <div>
           <SectionHeader
             title="ML Рекомендации"
@@ -1926,6 +2012,7 @@ export default function NewHomepage() {
             />
           </div>
         </div>
+        )}
 
         {/* Встречали в Моей волне (артисты из истории с лайками) */}
         <div>
@@ -1951,31 +2038,25 @@ export default function NewHomepage() {
           />
         </div>
 
-        {/* Жанры */}
+        {/* Жанры — как «Больше открытий»: заголовок со стрелками и одна
+            горизонтальная строка широких цветных карточек */}
         <div>
-          <SectionHeader
-            title="Жанры"
-            action="Все"
-            onAction={() => navigate('/genres')}
-          />
           {allGenres.length > 0 ? (
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
-              {allGenres
+            <GenreCarousel
+              genres={allGenres
                 .filter((g: any) => g.songCount && g.songCount > 0)
                 .sort(
                   (a: any, b: any) => (b.songCount || 0) - (a.songCount || 0),
                 )
                 .slice(0, 16)
-                .map((genre: any) => (
-                  <GenreButton
-                    key={genre.value}
-                    genre={genre.value}
-                    songCount={genre.songCount}
-                    onClick={() => handleGenreClick(genre.value)}
-                    isGenerating={isGenerating === genre.value}
-                  />
-                ))}
-            </div>
+                .map((g: any) => ({
+                  value: g.value,
+                  songCount: g.songCount || 0,
+                }))}
+              busyGenre={isGenerating}
+              onPlay={handleGenreClick}
+              onAll={() => navigate('/genres')}
+            />
           ) : (
             <div
               className={`text-center py-12 rounded-2xl border border-dashed ${themeClasses.cardBg} ${themeClasses.borderDashed}`}

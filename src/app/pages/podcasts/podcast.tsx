@@ -8,10 +8,20 @@ import ErrorPage from '@/app/pages/error-page'
 import { getPodcast } from '@/queries/podcasts'
 import { queryKeys } from '@/utils/queryKeys'
 import { useLocalPodcastsStore } from '@/store/local-podcasts.store'
+import {
+  fetchPodcastText,
+  parseEpisodesFromRSSContent,
+} from '@/service/podcast-rss-parser'
 import { usePlayerActions } from '@/store/player.store'
-import { Play, } from 'lucide-react'
+import { Check, Download, Loader2, Play, Trash2 } from 'lucide-react'
 import { Button } from '@/app/components/ui/button'
 import { toast } from 'react-toastify'
+import {
+  deletePodcastDownload,
+  downloadPodcastEpisode,
+  getPodcastDownloadBlobUrl,
+  listPodcastDownloads,
+} from '@/service/podcast-downloads'
 
 const MemoPodcastInfo = memo(PodcastInfo)
 const MemoEpisodeList = memo(EpisodeList)
@@ -19,59 +29,160 @@ const MemoEpisodeList = memo(EpisodeList)
 // Компонент для отображения списка локальных эпизодов
 function LocalEpisodeList({ episodes, podcast }: { episodes: any[], podcast: any }) {
   const { setSongList } = usePlayerActions()
-  
-  const handlePlayEpisode = (episode: any, index: number) => {
+  const [downloadedIds, setDownloadedIds] = useState<Set<string>>(
+    () =>
+      new Set(
+        listPodcastDownloads()
+          .filter((d) => d.podcastId === podcast.id)
+          .map((d) => d.id),
+      ),
+  )
+  const [busyId, setBusyId] = useState<string | null>(null)
+
+  useEffect(() => {
+    const sync = () => {
+      setDownloadedIds(
+        new Set(
+          listPodcastDownloads()
+            .filter((d) => d.podcastId === podcast.id)
+            .map((d) => d.id),
+        ),
+      )
+    }
+    window.addEventListener('podcast-downloads-changed', sync)
+    return () => window.removeEventListener('podcast-downloads-changed', sync)
+  }, [podcast.id])
+
+  const handlePlayEpisode = async (episode: any, index: number) => {
     console.log('[Podcast] Playing episode:', episode.title, 'URL:', episode.audioUrl)
-    
+    // Для скачанного — blob из Cache Storage, иначе прямой стрим
+    const blobUrl = await getPodcastDownloadBlobUrl({
+      id: episode.id,
+      podcastId: podcast.id,
+      podcastTitle: podcast.title,
+      title: episode.title,
+      audioUrl: episode.audioUrl,
+      imageUrl: podcast.image_url,
+      duration: parseDuration(episode.duration),
+      downloadedAt: 0,
+    }).catch(() => null)
     const songs = episodes.map(ep => ({
       id: ep.id,
       title: ep.title,
       artist: podcast.author,
       album: podcast.title,
       coverArt: podcast.image_url,
-      url: ep.audioUrl,  // Прямая ссылка на аудио
+      url: ep.id === episode.id && blobUrl ? blobUrl : ep.audioUrl,
       isPodcast: true,
-      isLocal: true,  // Важно! Чтобы плеер знал что это локальный подкаст
+      isLocal: true,
       duration: parseDuration(ep.duration),
     }))
-    
-    console.log('[Podcast] Setting song list with', songs.length, 'episodes')
     setSongList(songs, index)
   }
-  
+
+  const handleDownload = async (episode: any) => {
+    if (busyId) return
+    if (downloadedIds.has(episode.id)) {
+      const meta = listPodcastDownloads().find((d) => d.id === episode.id)
+      if (meta) await deletePodcastDownload(meta)
+      toast.info('Эпизод удалён из скачанных')
+      return
+    }
+    setBusyId(episode.id)
+    try {
+      await downloadPodcastEpisode(
+        {
+          id: episode.id,
+          title: episode.title,
+          audioUrl: episode.audioUrl,
+          duration: parseDuration(episode.duration),
+          imageUrl: episode.imageUrl || podcast.image_url,
+        },
+        {
+          id: podcast.id,
+          title: podcast.title,
+          imageUrl: podcast.image_url,
+        },
+      )
+      toast.success('Эпизод скачан')
+    } catch (e) {
+      console.error('[Podcast] download failed:', e)
+      toast.error('Не удалось скачать эпизод')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   return (
     <div className="w-full h-full overflow-y-auto p-4">
       <div className="space-y-2">
-        {episodes.map((episode, index) => (
-          <div
-            key={episode.id}
-            className="p-4 bg-muted/30 rounded-lg hover:bg-muted/50 transition-colors cursor-pointer group"
-            onClick={() => handlePlayEpisode(episode, index)}
-          >
-            <div className="flex items-center gap-4">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="w-10 h-10 opacity-0 group-hover:opacity-100 transition-opacity"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handlePlayEpisode(episode, index)
-                }}
-              >
-                <Play className="w-5 h-5" />
-              </Button>
-              <div className="flex-1 min-w-0">
-                <h3 className="font-medium truncate">{episode.title}</h3>
-                <p className="text-sm text-muted-foreground truncate">
-                  {new Date(episode.pubDate).toLocaleDateString('ru-RU')}
-                </p>
-              </div>
-              <div className="text-sm text-muted-foreground">
-                {formatDurationDisplay(episode.duration)}
+        {episodes.map((episode, index) => {
+          const downloaded = downloadedIds.has(episode.id)
+          const busy = busyId === episode.id
+          return (
+            <div
+              key={episode.id}
+              className="p-4 bg-muted/30 rounded-lg hover:bg-muted/50 transition-colors cursor-pointer group"
+              onClick={() => void handlePlayEpisode(episode, index)}
+            >
+              <div className="flex items-center gap-4">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="w-10 h-10 opacity-0 group-hover:opacity-100 transition-opacity"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void handlePlayEpisode(episode, index)
+                  }}
+                >
+                  <Play className="w-5 h-5" />
+                </Button>
+                <div className="flex-1 min-w-0">
+                  <h3 className="font-medium truncate">{episode.title}</h3>
+                  <p className="text-sm text-muted-foreground truncate">
+                    {episode.pubDate
+                      ? new Date(episode.pubDate).toLocaleDateString('ru-RU')
+                      : ''}
+                  </p>
+                </div>
+                <div className="text-sm text-muted-foreground">
+                  {formatDurationDisplay(episode.duration)}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title={downloaded ? 'Удалить скачанное' : 'Скачать эпизод'}
+                  disabled={busy}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void handleDownload(episode)
+                  }}
+                >
+                  {busy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : downloaded ? (
+                    <Check className="h-4 w-4 text-primary" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                </Button>
+                {downloaded && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Удалить скачанный эпизод"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleDownload(episode)
+                    }}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                )}
               </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )
@@ -89,10 +200,11 @@ function parseDuration(duration: string): number {
   return parseInt(duration) || 0
 }
 
-function formatDurationDisplay(seconds: number): string {
-  if (!seconds) return '0:00'
-  const mins = Math.floor(seconds / 60)
-  const secs = Math.floor(seconds % 60)
+function formatDurationDisplay(seconds: number | string): string {
+  const total = typeof seconds === 'number' ? seconds : parseDuration(seconds)
+  if (!total) return '0:00'
+  const mins = Math.floor(total / 60)
+  const secs = Math.floor(total % 60)
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
@@ -161,7 +273,18 @@ export default function Podcast() {
           return
         }
         
-        console.log('[Podcast] No cached episodes found for:', localPodcast.id)
+        // Кэша нет — тянем RSS заново (как в мобильном при первом открытии)
+        if (localPodcast.rssUrl) {
+          try {
+            const content = await fetchPodcastText(localPodcast.rssUrl)
+            const episodes = parseEpisodesFromRSSContent(content, localPodcast.id)
+            localStorage.setItem(cacheKey, JSON.stringify(episodes))
+            console.log('[Podcast] Loaded episodes from RSS:', episodes.length)
+            setLocalPodcastEpisodes(episodes)
+          } catch (e) {
+            console.error('[Podcast] RSS episodes load failed:', e)
+          }
+        }
         setIsLoadingLocal(false)
       } catch (error) {
         console.error('[Podcast] Error loading episodes:', error)

@@ -27,7 +27,8 @@ export function NavLibrary() {
   const showCachePage = useAppStore().pages.showCachePage
   const hideMlSection = useAppStore().pages.hideMlSection
   const sidebarSectionOrder = useAppStore().pages.sidebarSectionOrder
-  const isPodcastsActive = useAppStore().podcasts.active
+  // Подкасты доступны всегда (в т.ч. локальные RSS): раньше пункт прятался
+  // за тумблером внешнего сервиса подкастов.
   
   // Сворачивание секций
   const [isLibraryOpen, setIsLibraryOpen] = useState(true)
@@ -45,8 +46,7 @@ export function NavLibrary() {
     if (hideLocalSection && itemId === SidebarItems.Local) return true
     if (hidePlaylistsSection && itemId === SidebarItems.Playlists) return true
     if (hideGenresSection && itemId === 'genres') return true
-    if ((hidePodcastsSection || !isPodcastsActive) && itemId === SidebarItems.Podcasts)
-      return true
+    if (hidePodcastsSection && itemId === SidebarItems.Podcasts) return true
     return false
   }
 

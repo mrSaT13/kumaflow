@@ -8,6 +8,41 @@
  */
 
 import { useAudiobookshelfStore } from '@/store/audiobookshelf.store'
+import { brainFetch, brainGet } from './brain-client'
+
+function getBrainConn(): { base: string; token: string } {
+  try {
+    const raw = localStorage.getItem('brain_store')
+    if (raw) {
+      const s = JSON.parse(raw)?.state ?? {}
+      return {
+        base: String(s.baseUrl ?? '').trim().replace(/\/+$/, ''),
+        token: String(s.token ?? '').trim(),
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return { base: '', token: '' }
+}
+
+function brainCoverUrl(itemId: string, width = 400): string {
+  const { base, token } = getBrainConn()
+  if (!base || !itemId) return ''
+  const q = new URLSearchParams({ width: String(width) })
+  if (token) q.set('token', token)
+  return `${base}/api/audiobooks/covers/${encodeURIComponent(itemId)}?${q.toString()}`
+}
+
+function brainStreamUrl(itemId: string, fileId?: string): string {
+  const { base, token } = getBrainConn()
+  if (!base || !itemId) return ''
+  const q = new URLSearchParams()
+  if (fileId) q.set('file', fileId)
+  if (token) q.set('token', token)
+  const qs = q.toString()
+  return `${base}/api/audiobooks/books/${encodeURIComponent(itemId)}/stream${qs ? `?${qs}` : ''}`
+}
 
 export interface Audiobook {
   id: string
@@ -80,9 +115,119 @@ class AudiobookshelfService {
   }
 
   /**
+   * Режим «через мозг»: локальный ABS не настроен (или выключен), но
+   * интеграция Audiobookshelf активна на KumaFlow Brain. Локальная
+   * настройка всегда приоритетнее.
+   */
+  isBrainMode(): boolean {
+    const st = useAudiobookshelfStore.getState()
+    const c = st.config
+    const hasLocal = !!(c.enabled && c.url.trim() && c.apiKey.trim())
+    return !hasLocal && !!st.brainAvailable
+  }
+
+  private async brainGetJson<T>(path: string): Promise<T> {
+    const res = await brainGet<T>(path)
+    if (res == null) throw new Error('Brain: request failed')
+    return res
+  }
+
+  /** Нормализованная книга мозга -> форма Audiobook для UI плеера. */
+  private brainBookToAudiobook(raw: Record<string, any>): Audiobook {
+    const id = String(raw.id ?? '')
+    const prog = (raw.progress && typeof raw.progress === 'object'
+      ? raw.progress
+      : {}) as Record<string, any>
+    const seriesRaw = raw.series
+    let series: Audiobook['series']
+    if (Array.isArray(seriesRaw) && seriesRaw.length > 0) {
+      const s = seriesRaw[0] ?? {}
+      series = {
+        name: String(s.name ?? s.series ?? ''),
+        sequence: String(s.sequence ?? s.index ?? ''),
+      }
+    } else if (seriesRaw && typeof seriesRaw === 'object') {
+      series = {
+        name: String(seriesRaw.name ?? ''),
+        sequence: String(seriesRaw.sequence ?? ''),
+      }
+    } else if (typeof seriesRaw === 'string' && seriesRaw.trim()) {
+      series = { name: seriesRaw.trim(), sequence: '' }
+    }
+    const frac =
+      typeof prog.fraction === 'number' ? prog.fraction : 0
+    const cur = typeof prog.current_sec === 'number' ? prog.current_sec : 0
+    return {
+      id,
+      libraryId: String(raw.library_id ?? raw.libraryId ?? 'brain'),
+      title: String(raw.title ?? 'Без названия'),
+      author: String(raw.author ?? 'Неизвестный автор'),
+      narrator: raw.narrator ? String(raw.narrator) : undefined,
+      description: raw.description ? String(raw.description) : undefined,
+      coverUrl: brainCoverUrl(id, 400),
+      duration: Number(raw.duration_sec ?? 0) || 0,
+      series,
+      genres: Array.isArray(raw.genres) ? raw.genres.map(String) : [],
+      publishedYear: raw.year != null ? String(raw.year) : undefined,
+      progress:
+        cur > 0 || frac > 0 || prog.is_finished || prog.last_update
+          ? {
+              currentTime: cur,
+              percentage: Math.round(frac * 100),
+              isFinished: !!prog.is_finished,
+              lastPlayedAt: prog.last_update
+                ? new Date(Number(prog.last_update)).toISOString()
+                : undefined,
+            }
+          : undefined,
+    }
+  }
+
+  /** Деталь книги мозга (включая parts/audio_files) -> Audiobook + tracks. */
+  private brainBookToDetail(raw: Record<string, any>): any {
+    const base = this.brainBookToAudiobook(raw)
+    const parts = Array.isArray(raw.parts) ? raw.parts : []
+    const files = Array.isArray(raw.audio_files) ? raw.audio_files : []
+    const chapters = Array.isArray(raw.chapters) ? raw.chapters : []
+    // Плееру отдаём parts: каждый кусок уже размаплен на файл мозгом
+    const source = parts.length > 0 ? parts : files
+    const tracks = source.map((p: any, i: number) => ({
+      index: i,
+      title: String(
+        p.title ??
+          p.filename ??
+          chapters[i]?.title ??
+          `Глава ${i + 1}`,
+      ),
+      duration: Number(p.duration ?? p.duration_sec ?? 0) || 0,
+      filename: String(p.filename ?? p.file_id ?? p.id ?? ''),
+      fileId: p.file_id ?? p.id ?? undefined,
+      start: p.start ?? undefined,
+      end: p.end ?? undefined,
+      fileStart: p.file_start ?? undefined,
+      fileEnd: p.file_end ?? undefined,
+    }))
+    return {
+      ...base,
+      publisher: raw.publisher ? String(raw.publisher) : undefined,
+      language: raw.language ? String(raw.language) : undefined,
+      tracks,
+      brainParts: parts,
+      chapters,
+      audioFiles: files,
+    }
+  }
+
+  // (brainBookToAbs оставлен в мобильном для совместимости; PC разбирает
+  // нормализованные поля мозга напрямую ниже)
+
+
+
+  /**
    * Получить базовый URL
    */
   getBaseUrl(): string {
+    if (this.isBrainMode()) return getBrainConn().base
     this.initClient()
     return this.baseUrl
   }
@@ -91,6 +236,7 @@ class AudiobookshelfService {
    * Получить API ключ
    */
   getApiKey(): string {
+    if (this.isBrainMode()) return getBrainConn().token
     this.initClient()
     return this.apiKey
   }
@@ -99,6 +245,41 @@ class AudiobookshelfService {
    * Получить сессию воспроизведения
    */
   async getPlaybackSession(bookId: string): Promise<any> {
+    if (this.isBrainMode()) {
+      try {
+        const raw = await this.brainGetJson<Record<string, any>>(
+          `/api/audiobooks/books/${encodeURIComponent(bookId)}`,
+        )
+        const parts = Array.isArray(raw.parts) ? raw.parts : []
+        const files = Array.isArray(raw.audio_files) ? raw.audio_files : []
+        const list = parts.length > 0 ? parts : files
+        const audioTracks: any[] = list.map((p: any, i: number) => {
+          const fileId = p.file_id ?? p.id ?? undefined
+          return {
+            index: i,
+            title: String(p.title ?? p.filename ?? `Глава ${i + 1}`),
+            duration: Number(p.duration ?? p.duration_sec ?? 0) || 0,
+            streamUrl: brainStreamUrl(bookId, fileId),
+            fileId,
+            start: p.start,
+            end: p.end,
+          }
+        })
+        if (audioTracks.length === 0) {
+          audioTracks.push({
+            index: 0,
+            title: String(raw.title ?? 'Книга'),
+            duration: Number(raw.duration_sec ?? 0) || 0,
+            streamUrl: brainStreamUrl(bookId),
+            fileId: undefined,
+          })
+        }
+        return { playMethod: 0, audioTracks, brain: true }
+      } catch (error) {
+        console.error('[Audiobookshelf] Brain playback session failed:', error)
+        return null
+      }
+    }
     this.initClient()
 
     try {
@@ -186,6 +367,25 @@ class AudiobookshelfService {
    * Получить все библиотеки
    */
   async getLibraries(): Promise<AudiobookshelfLibrary[]> {
+    if (this.isBrainMode()) {
+      try {
+        const data = await this.brainGetJson<{ libraries?: any[] }>(
+          '/api/audiobooks/libraries',
+        )
+        return (data.libraries ?? [])
+          .map((l: any) => ({
+            id: String(l.id ?? ''),
+            name: String(l.name ?? 'Библиотека'),
+            mediaType: (l.media_type ?? l.mediaType ?? 'book') as
+              | 'book'
+              | 'podcast',
+          }))
+          .filter((l) => !!l.id)
+      } catch (error) {
+        console.error('[Audiobookshelf] Brain get libraries failed:', error)
+        return []
+      }
+    }
     try {
       const data = await this.request<any>('/api/libraries')
       return data.libraries || []
@@ -199,6 +399,33 @@ class AudiobookshelfService {
    * Получить книги из библиотеки
    */
   async getAudiobooks(libraryId: string): Promise<Audiobook[]> {
+    if (this.isBrainMode()) {
+      try {
+        const out: Audiobook[] = []
+        const seen = new Set<string>()
+        for (let page = 0; page < 5; page++) {
+          const res = await this.brainGetJson<{
+            items?: Record<string, any>[]
+            has_more?: boolean
+          }>(
+            `/api/audiobooks/books?limit=100&page=${page}` +
+              (libraryId ? `&library_id=${encodeURIComponent(libraryId)}` : ''),
+          )
+          const items = Array.isArray(res.items) ? res.items : []
+          for (const b of items) {
+            const book = this.brainBookToAudiobook(b)
+            if (!book.id || seen.has(book.id)) continue
+            seen.add(book.id)
+            out.push(book)
+          }
+          if (!res.has_more || items.length === 0) break
+        }
+        return out
+      } catch (error) {
+        console.error('[Audiobookshelf] Brain get books failed:', error)
+        return []
+      }
+    }
     try {
       console.log('[Audiobookshelf] Loading books from library:', libraryId)
       const data = await this.request<any>(`/api/libraries/${libraryId}/items`)
@@ -221,6 +448,17 @@ class AudiobookshelfService {
    * Получить детальную информацию о книге
    */
   async getAudiobookDetails(bookId: string): Promise<Audiobook | null> {
+    if (this.isBrainMode()) {
+      try {
+        const raw = await this.brainGetJson<Record<string, any>>(
+          `/api/audiobooks/books/${encodeURIComponent(bookId)}`,
+        )
+        return this.brainBookToDetail(raw)
+      } catch (error) {
+        console.error('[Audiobookshelf] Brain get details failed:', error)
+        return null
+      }
+    }
     try {
       // Запрашиваем расширенную информацию с прогрессом
       const data = await this.request<any>(`/api/items/${bookId}?expanded=1&include=progress`)
@@ -228,6 +466,53 @@ class AudiobookshelfService {
     } catch (error) {
       console.error('[Audiobookshelf] Failed to get audiobook details:', error)
       return null
+    }
+  }
+
+  /** Продолжить слушать (виджет на главной): мозг отдаёт continue/recent. */
+  async getContinueListening(): Promise<Audiobook[]> {
+    if (this.isBrainMode()) {
+      try {
+        const res = await this.brainGetJson<{
+          continue?: Record<string, any>[]
+          recent?: Record<string, any>[]
+        }>('/api/audiobooks/home?limit=12')
+        const src =
+          Array.isArray(res.continue) && res.continue.length > 0
+            ? res.continue
+            : res.recent ?? []
+        return src
+          .filter((b) => b && b.id)
+          .map((b) => this.brainBookToAudiobook(b))
+      } catch (error) {
+        console.error('[Audiobookshelf] Brain continue failed:', error)
+        return []
+      }
+    }
+    try {
+      const data = await this.request<any>('/api/me/items-in-progress')
+      const raw =
+        data?.items ?? data?.libraryItems ?? data?.results ?? data?.data ?? []
+      if (!Array.isArray(raw)) return []
+      return raw
+        .map((item: any) => this.parseAudiobook(item))
+        .filter((b: Audiobook) => !!b?.id)
+    } catch (error) {
+      // Фолбэк: берём список книг и фильтруем начатые
+      try {
+        const libs = await this.getLibraries()
+        if (libs.length === 0) return []
+        const books = await this.getAudiobooks(libs[0].id)
+        return books
+          .filter(
+            (b) =>
+              (b.progress?.currentTime ?? 0) > 0 &&
+              !b.progress?.isFinished,
+          )
+          .slice(0, 12)
+      } catch {
+        return []
+      }
     }
   }
 
@@ -240,6 +525,24 @@ class AudiobookshelfService {
     isFinished: boolean
     lastUpdate: number
   } | null> {
+    if (this.isBrainMode()) {
+      try {
+        const res = await this.brainGetJson<{
+          progress?: Record<string, any>
+        }>(`/api/audiobooks/books/${encodeURIComponent(bookId)}/progress`)
+        const p = res.progress ?? {}
+        const dur = Number(p.duration_sec ?? 0) || 0
+        return {
+          currentTime: Number(p.current_sec ?? 0) || 0,
+          duration: dur,
+          isFinished: !!p.is_finished,
+          lastUpdate: Number(p.last_update ?? Date.now()) || Date.now(),
+        }
+      } catch (error) {
+        console.error('[Audiobookshelf] Brain get progress failed:', error)
+        return null
+      }
+    }
     try {
       const data = await this.request<any>(`/api/me/progress/${bookId}`)
       return {
@@ -263,6 +566,25 @@ class AudiobookshelfService {
     duration: number,
     isFinished: boolean = false
   ): Promise<boolean> {
+    if (this.isBrainMode()) {
+      try {
+        const res = await brainFetch<unknown>(
+          `/api/audiobooks/books/${encodeURIComponent(bookId)}/progress`,
+          {
+            method: 'PUT',
+            body: JSON.stringify({
+              current_sec: currentTime,
+              duration_sec: duration,
+              is_finished: isFinished || (duration > 0 && currentTime >= duration - 1),
+            }),
+          },
+        )
+        return !!res
+      } catch (error) {
+        console.error('[Audiobookshelf] Brain update progress failed:', error)
+        return false
+      }
+    }
     try {
       await this.request(
         `/api/me/progress/${bookId}`,
@@ -280,7 +602,10 @@ class AudiobookshelfService {
    * Начать сессию воспроизведения и получить URL для стриминга
    * POST /api/items/{id}/play - возвращает playback session
    */
-  async getStreamUrl(bookId: string): Promise<string> {
+  async getStreamUrl(bookId: string, fileId?: string): Promise<string> {
+    if (this.isBrainMode()) {
+      return brainStreamUrl(bookId, fileId)
+    }
     this.initClient()
 
     try {
@@ -342,14 +667,38 @@ class AudiobookshelfService {
    * Получить URL обложки книги
    */
   async getCoverUrl(bookId: string): Promise<string> {
+    if (this.isBrainMode()) {
+      return brainCoverUrl(bookId)
+    }
     this.initClient()
     return `${this.baseUrl}/api/items/${bookId}/cover`
+  }
+
+  /** Прямой URL стрима файла/куска книги (для brain-parts). */
+  getStreamUrlSync(bookId: string, fileId?: string): string {
+    if (this.isBrainMode()) return brainStreamUrl(bookId, fileId)
+    this.initClient()
+    return fileId
+      ? `${this.baseUrl}/api/items/${bookId}/file/${fileId}?token=${this.apiKey}`
+      : `${this.baseUrl}/api/items/${bookId}/play?token=${this.apiKey}`
   }
 
   /**
    * Поиск книг (через библиотеки — универсальный метод)
    */
   async searchBooks(query: string, limit: number = 10): Promise<Audiobook[]> {
+    if (this.isBrainMode()) {
+      if (!query.trim()) return []
+      try {
+        const res = await this.brainGetJson<{ items?: Record<string, any>[] }>(
+          `/api/audiobooks/books?q=${encodeURIComponent(query.trim())}&limit=${limit}`,
+        )
+        return (res.items ?? []).map((b) => this.brainBookToAudiobook(b))
+      } catch (error) {
+        console.error('[Audiobookshelf] Brain search failed:', error)
+        return []
+      }
+    }
     this.initClient()
     console.log('[Audiobookshelf] Search called')
     console.log('[Audiobookshelf] URL:', this.baseUrl)

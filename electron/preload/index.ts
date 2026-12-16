@@ -93,6 +93,8 @@ const api: IKumaFlowAPI = {
     encrypt: (plain: string) => ipcRenderer.invoke('secure-store:encrypt', plain),
     decrypt: (payload: string) => ipcRenderer.invoke('secure-store:decrypt', payload),
   },
+  // Dev-only: креды Subsonic из установленного плеера (автологин без ввода)
+  devSeedCredentials: () => ipcRenderer.invoke('dev:seed-credentials'),
   // Tray menu events
   onOpenSearch: (callback) => {
     ipcRenderer.on('open-search', () => callback())

@@ -8,7 +8,7 @@ import { shallow } from 'zustand/shallow'
 import { createWithEqualityFn } from 'zustand/traditional'
 import { behaviorTracker } from '@/service/behavior-tracker'
 import { isArtistBanned } from '@/service/ban-filter'
-import { noteBrainPlaybackEnd, noteBrainPlaybackSample, queueBrainEvent } from '@/service/brain-events'
+import { markNonMusicTracks, noteBrainPlaybackEnd, noteBrainPlaybackSample, queueBrainEvent } from '@/service/brain-events'
 import { endBrainRadioSession, getRadioSessionId } from '@/service/brain-wave-session'
 import { wavePublish } from '@/service/brain-wave'
 import { readLocalWaveSettings } from '@/service/wave-settings-local'
@@ -216,6 +216,7 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
               >,
               playlistName?: string,
             ) => {
+              markNonMusicTracks(songlist)
               const { currentList, currentSongIndex } = get().songlist
 
               if (getRadioSessionId() && playlistName && !isWavePlaylistName(playlistName)) {
@@ -277,6 +278,7 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
               }
             },
             playSong: (song) => {
+              markNonMusicTracks([song as any])
               const { isPlaying } = get().playerState
               const songIsAlreadyPlaying = get().actions.checkActiveSong(
                 song.id,
@@ -454,6 +456,7 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
               })
             },
             setPlayPodcast: (list, index, progress) => {
+              markNonMusicTracks(list.map((e: any) => ({ ...e, isPodcast: true })))
               const { mediaType } = get().playerState
               const { podcastList, currentSongIndex } = get().songlist
 
@@ -497,6 +500,7 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
               return podcastListProgresses[currentSongIndex] ?? 0
             },
             setNextPodcast: (episode, progress) => {
+              markNonMusicTracks([{ ...(episode as any), isPodcast: true }])
               const { podcastList, currentSongIndex } = get().songlist
 
               const currentListIds = new Set(
@@ -527,6 +531,7 @@ export const usePlayerStore = createWithEqualityFn<IPlayerContext>()(
               }
             },
             setLastPodcast: (episode, progress) => {
+              markNonMusicTracks([{ ...(episode as any), isPodcast: true }])
               const { podcastList } = get().songlist
 
               const currentListIds = new Set(

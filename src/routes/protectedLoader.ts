@@ -18,11 +18,7 @@ export async function protectedLoader() {
 }
 
 export async function podcastsLoader() {
-  const { active } = useAppStore.getState().podcasts
-
-  if (!active) {
-    return redirect(ROUTES.LIBRARY.HOME)
-  }
-
+  // Подкасты работают и без внешнего сервиса: каталог (iTunes/Podster/pc.st)
+  // и локальные RSS доступны сразу, поэтому старый редирект не нужен.
   return null
 }

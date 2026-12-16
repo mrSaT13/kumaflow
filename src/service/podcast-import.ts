@@ -34,7 +34,7 @@ function detectFileType(content: string): 'rss' | 'opml' | 'unknown' {
  * Импортировать подкасты из файла
  */
 export async function importPodcastsFromFile(file: File): Promise<{
-  type: 'rss' | 'opml'
+  type: 'rss' | 'opml' | 'unknown'
   podcasts: LocalPodcast[]
   errors: string[]
 }> {

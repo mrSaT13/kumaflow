@@ -107,6 +107,13 @@ export interface IKumaFlowAPI {
     encrypt: (plain: string) => Promise<{ ok: boolean; value?: string }>
     decrypt: (payload: string) => Promise<{ ok: boolean; value?: string }>
   }
+  // Dev-only: креды Subsonic из установленного плеера (автологин без ввода)
+  devSeedCredentials?: () => Promise<{
+    url: string
+    username: string
+    password: string
+    authType: 'token' | 'password'
+  } | null>
   // Tray menu events
   onOpenSearch: (callback: () => void) => void
   onGenerateMyWave: (callback: () => void) => void

@@ -31,6 +31,10 @@ interface VibeWaveBackgroundProps {
   dark?: boolean
   /** Акцентный hex (цвет обложки или жанра). Нет — базовая палитра. */
   accent?: string | null
+  /** 4-цветная палитра трека: входит в саму анимацию (uC1..uC4). */
+  palette?: string[] | null
+  /** Вылезание канваса за карточку (доля), шейдер компенсирует масштаб 0.735. */
+  bleed?: number
   /** Жанр текущего трека — выбирает пресет bend/rays/neon. */
   genre?: string | null
   /** Реагировать на лайк/дизлайк текущего трека. */
@@ -122,6 +126,8 @@ export function VibeWaveBackground({
   playing = false,
   dark = false,
   accent = null,
+  palette = null,
+  bleed = 0,
   genre = null,
   reactions = true,
   excited = false,
@@ -218,8 +224,11 @@ export function VibeWaveBackground({
       // вверх + взлетающие угли. Смена едет плавно через сглаживание
       // в tick() — без щелчка. В CSS-фолбэке слоя нет, там просто блобы.
       fxFire: mood === 'fire' ? 0.85 : 0,
+      // 4-цветная палитра трека идёт прямо в шейдер (uC1..uC4):
+      // цвета не отдельными пятнами, а самим полем волны.
+      palette: palette && palette.length > 0 ? palette.slice(0, 4) : undefined,
     })
-  }, [accentHue, darkCover, dark, like, genre, excited])
+  }, [accentHue, darkCover, dark, like, genre, excited, palette])
 
   /* --- импульс на смену оценки --- */
   const prevLike = useRef<boolean | null>(like)
@@ -244,9 +253,20 @@ export function VibeWaveBackground({
   return <div
     ref={rootRef}
     className={cn(
-      'absolute inset-0 overflow-hidden pointer-events-none',
+      'absolute overflow-hidden pointer-events-none',
+      bleed > 0 ? '' : 'inset-0',
       className,
     )}
+    style={
+      bleed > 0
+        ? {
+            left: `-${bleed * 100}%`,
+            right: `-${bleed * 100}%`,
+            top: `-${bleed * 100}%`,
+            bottom: `-${bleed * 100}%`,
+          }
+        : undefined
+    }
     aria-hidden="true"
   />
 }

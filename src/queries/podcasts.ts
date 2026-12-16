@@ -5,14 +5,53 @@ import {
   SearchParams,
   ShowParams,
 } from '@/service/podcasts'
+import {
+  defaultCatalog,
+  isExternalPodcastServiceActive,
+  searchPodcastCatalog,
+  type PodcastCatalogItem,
+} from '@/service/podcast-catalog'
 
 const emptyPodcastResponse = { podcasts: [], nextOffset: null }
 
-export async function getPodcastList(params: Required<GetAllParams>) {
-  const response = await podcasts.getAll(params)
+function catalogToCard(p: PodcastCatalogItem) {
+  return {
+    id: p.id,
+    title: p.title,
+    author: p.author,
+    episode_count: 0,
+    image_url: p.imageUrl,
+    coverArt: p.imageUrl,
+    feedUrl: p.feedUrl,
+    isCatalog: true,
+  }
+}
 
-  if (!response) return emptyPodcastResponse
-  if (!response.data) return emptyPodcastResponse
+export async function getPodcastList(params: Required<GetAllParams>) {
+  // Без внешнего сервиса подкастов — мобильный каталог (открытые RSS)
+  if (!isExternalPodcastServiceActive() && params.page === 1) {
+    const list = defaultCatalog().map(catalogToCard)
+    return { podcasts: list as any[], nextOffset: null }
+  }
+  const response = await podcasts.getAll(params)
+  if (!response) {
+    if (params.page === 1) {
+      return {
+        podcasts: defaultCatalog().map(catalogToCard) as any[],
+        nextOffset: null,
+      }
+    }
+    return emptyPodcastResponse
+  }
+  if (!response.data) {
+    if (params.page === 1) {
+      return {
+        podcasts: defaultCatalog().map(catalogToCard) as any[],
+        nextOffset: null,
+      }
+    }
+    return emptyPodcastResponse
+  }
 
   let nextOffset: number | null = null
   if (response.next_page_url !== null) {
@@ -79,10 +118,19 @@ export async function searchEpisodes(
 }
 
 export async function searchPodcasts(params: Required<SearchParams>) {
+  // Поиск как в мобильном: iTunes + Podster + pc.st
+  if (!isExternalPodcastServiceActive()) {
+    const list = (await searchPodcastCatalog(params.query)).map(catalogToCard)
+    return { podcasts: list as any[], nextOffset: null }
+  }
   const response = await podcasts.search(params)
-
-  if (!response) return emptyPodcastResponse
-  if (!response.data) return emptyPodcastResponse
+  if (!response?.data) {
+    const list = (await searchPodcastCatalog(params.query)).map(catalogToCard)
+    if (list.length > 0) {
+      return { podcasts: list as any[], nextOffset: null }
+    }
+    return emptyPodcastResponse
+  }
 
   let nextOffset: number | null = null
   if (response.next_page_url !== null) {

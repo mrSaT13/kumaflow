@@ -1,6 +1,10 @@
 import { BarChart3, Pause, Play, Settings2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import {
+  WaveArcCapsules,
+  type WaveCapsuleItem,
+} from './wave-arc-capsules'
 
 interface KumaWaveHeroProps {
   onPlay: () => void
@@ -14,6 +18,10 @@ interface KumaWaveHeroProps {
   dark?: boolean
   /** Слот handoff («Продолжить с …») — рендерит родитель */
   handoffSlot?: ReactNode
+  /** Ghost-капсулы каталога KFB (мобильный стиль hero 3.7.88+). */
+  capsules?: WaveCapsuleItem[]
+  capsuleBusyId?: string | null
+  onCapsulePlay?: (item: WaveCapsuleItem) => void
 }
 
 /**
@@ -33,6 +41,9 @@ export function KumaWaveHero({
   onClearHint,
   dark = false,
   handoffSlot,
+  capsules,
+  capsuleBusyId,
+  onCapsulePlay,
 }: KumaWaveHeroProps) {
   const title = dark ? 'text-white' : 'text-[#111111]'
   const iconFill = dark ? 'fill-white text-white' : 'fill-[#111111] text-[#111111]'
@@ -111,6 +122,17 @@ export function KumaWaveHero({
           )}
         </div>
       </div>
+
+      {capsules && capsules.length > 0 && onCapsulePlay && (
+        <div className="-mx-8 mt-2 sm:-mx-12">
+          <WaveArcCapsules
+            items={capsules}
+            busyId={capsuleBusyId}
+            onPlay={onCapsulePlay}
+            dark={dark}
+          />
+        </div>
+      )}
 
       {handoffSlot}
     </div>

@@ -111,7 +111,7 @@ export default function LibraryPage() {
   const isPodcastsActive = useAppStore((s) => s.podcasts.active)
   const userName = useAppStore((s) => s.data?.username || '')
   const storedSongCount = useAppStore((s) => s.data?.songCount || 0)
-  const { config: absConfig } = useAudiobookshelf()
+  const { config: absConfig, brainAvailable, refreshBrainAvailability } = useAudiobookshelf()
   const localTracksCount = useLocalMusicStore((s) => s.tracks.length)
   const [playlistTab, setPlaylistTab] = useState<'mine' | 'liked'>('mine')
 
@@ -189,7 +189,9 @@ export default function LibraryPage() {
     refetchOnWindowFocus: false,
   })
 
-  const booksConnected = absConfig.enabled && absConfig.isConnected
+  const booksConnected =
+    (absConfig.enabled && absConfig.isConnected && !!absConfig.url && !!absConfig.apiKey) ||
+    brainAvailable
   const dislikes = Object.values(ratings ?? {}).filter((r) => r.like === false)
 
   return (

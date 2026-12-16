@@ -23,6 +23,7 @@ import { router } from '@/routes/router'
 import { isDesktop as isElectron, isLinux } from '@/utils/desktop'
 import { useListenBrainzStore } from '@/store/listenbrainz.store'
 import { useAppStore } from '@/store/app.store'
+import { useAudiobookshelfStore } from '@/store/audiobookshelf.store'
 import { dualUrlBackgroundService } from '@/service/dual-url-background-service'
 import { mlPlaylistAutoUpdate } from '@/service/ml-playlist-auto-update'
 import { getFavoriteArtists } from '@/service/subsonic-api'
@@ -194,6 +195,32 @@ function App() {
 
   // Auto-cache starred tracks
   useAutoCacheTracks({ enabled: autoCacheStarred, maxTracks: 100 })
+
+  // Audiobookshelf через мозг: автоподхват доступности на старте, при смене
+  // настроек KFB и периодический ретрай (как в мобильном 3.7.86).
+  useEffect(() => {
+    const refresh = useAudiobookshelfStore.getState().refreshBrainAvailability
+    void refresh(true)
+    const timer = setInterval(() => {
+      void refresh()
+    }, 60000)
+    let unsub: (() => void) | undefined
+    void import('@/store/brain.store').then(({ useBrainStore }) => {
+      unsub = useBrainStore.subscribe((state, prev) => {
+        if (
+          state.enabled !== prev.enabled ||
+          state.baseUrl !== prev.baseUrl ||
+          state.altBaseUrl !== prev.altBaseUrl
+        ) {
+          void refresh(true)
+        }
+      })
+    })
+    return () => {
+      clearInterval(timer)
+      unsub?.()
+    }
+  }, [])
 
   // Обработчик завершения splash screen
   const handleSplashComplete = () => {

@@ -1,33 +1,22 @@
 import { useState, useEffect } from 'react'
 import { useAudiobookshelf } from '@/store/audiobookshelf.store'
-import { getAudiobookshelfApi } from '@/service/audiobookshelf-api'
+import { getAudiobookshelfApi, type Audiobook } from '@/service/audiobookshelf-api'
 import { toast } from 'react-toastify'
 import { usePlayerActions } from '@/store/player.store'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '@/app/components/ui/button'
-import { AlertCircle, Settings } from 'lucide-react'
+import {
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
+  Loader2,
+  Mic,
+  Pause,
+  Play,
+  Settings,
+} from 'lucide-react'
 import { useAppStore } from '@/store/app.store'
 import styles from './audiobooks-page.module.css'
-
-interface Audiobook {
-  id: string
-  libraryId: string
-  title: string
-  author: string
-  narrator?: string
-  description?: string
-  coverUrl?: string
-  duration: number  // секунды
-  genres: string[]
-  publishedYear?: string
-  progress?: {
-    currentTime: number
-    percentage: number
-    isFinished: boolean
-    lastPlayedAt?: string
-  }
-  isPlaying?: boolean
-}
 
 // Форматирование длительности
 function formatDuration(seconds: number): string {
@@ -41,7 +30,7 @@ function formatDuration(seconds: number): string {
 }
 
 export default function AudiobooksPage() {
-  const { config } = useAudiobookshelf()
+  const { config, brainAvailable, refreshBrainAvailability } = useAudiobookshelf()
   const { setSongList, clearPlayerState } = usePlayerActions()
   const navigate = useNavigate()
   const [books, setBooks] = useState<Audiobook[]>([])
@@ -52,16 +41,22 @@ export default function AudiobooksPage() {
   const [playingBookId, setPlayingBookId] = useState<string | null>(null)
 
   const api = getAudiobookshelfApi()
+  const localReady = config.enabled && config.isConnected && !!config.url && !!config.apiKey
+  const isAvailable = localReady || brainAvailable
 
   // Загрузка библиотек при монтировании
   useEffect(() => {
-    if (config.enabled && config.isConnected) {
+    void refreshBrainAvailability()
+  }, [])
+
+  useEffect(() => {
+    if (localReady || brainAvailable) {
       loadLibraries()
     } else if (config.enabled && !config.isConnected) {
       // Если включено но не подключено - показываем ошибку подключения
       toast.error('Audiobookshelf не подключён. Проверьте настройки.')
     }
-  }, [config.enabled, config.isConnected])
+  }, [localReady, brainAvailable, config.enabled, config.isConnected])
 
   // Загрузка книг при выборе библиотеки
   useEffect(() => {
@@ -79,6 +74,9 @@ export default function AudiobooksPage() {
       
       if (bookLibraries.length > 0) {
         setSelectedLibrary(bookLibraries[0].id)
+      } else if (api.isBrainMode()) {
+        // Мозг умеет отдавать книги и без списка библиотек
+        loadBooks('')
       }
     } catch (error) {
       console.error('[Audiobooks] Failed to load libraries:', error)
@@ -111,7 +109,7 @@ export default function AudiobooksPage() {
 
       if (streamUrl) {
         setPlayingBookId(book.id)
-        toast.info(`📖 Запуск: ${book.title}`)
+        toast.info(`Запуск: ${book.title}`)
 
         // Очищаем очередь перед запуском книги
         clearPlayerState()
@@ -164,11 +162,14 @@ export default function AudiobooksPage() {
   })
 
   // Если не подключено
-  if (!config.enabled || !config.isConnected) {
+  if (!isAvailable) {
     return (
       <div className="w-full px-8 py-6 space-y-6">
         <div className="space-y-2">
-          <h1 className="text-2xl font-bold">📚 Аудиокниги</h1>
+          <h1 className="flex items-center gap-2 text-2xl font-bold">
+            <BookOpen className="h-6 w-6" />
+            Аудиокниги
+          </h1>
           <p className="text-sm text-muted-foreground">
             Ваша библиотека аудиокниг из Audiobookshelf
           </p>
@@ -217,7 +218,7 @@ export default function AudiobooksPage() {
       </div>
 
       {/* Если не подключено */}
-      {!config.enabled || !config.isConnected ? (
+      {!isAvailable ? (
         <div className="flex items-center justify-center py-16">
           <div className="text-center space-y-4 max-w-md">
             <AlertCircle className="w-16 h-16 mx-auto text-muted-foreground" />
@@ -291,7 +292,7 @@ export default function AudiobooksPage() {
           {/* Статус загрузки */}
           {isLoading && (
             <div className="text-center py-8">
-              <div className="inline-block animate-spin text-2xl">⏳</div>
+              <Loader2 className="mx-auto h-8 w-8 animate-spin" />
               <p className="text-sm text-muted-foreground mt-2">Загрузка книг...</p>
             </div>
           )}
@@ -315,7 +316,9 @@ export default function AudiobooksPage() {
                         {book.coverUrl ? (
                           <img src={book.coverUrl} alt={book.title} className="w-full h-full object-cover" />
                         ) : (
-                          <span className="text-6xl">📖</span>
+                          <span className="flex h-full w-full items-center justify-center text-muted-foreground">
+                            <BookOpen className="h-14 w-14" />
+                          </span>
                         )}
                       </div>
 
@@ -344,7 +347,10 @@ export default function AudiobooksPage() {
                       <h3 className={styles.title}>{book.title}</h3>
                       <p className={styles.author}>{book.author}</p>
                       {book.narrator && (
-                        <p className={styles.narrator}>🎙️ {book.narrator}</p>
+                        <p className={styles.narrator}>
+                          <Mic className="mr-1 inline h-3.5 w-3.5" />
+                          {book.narrator}
+                        </p>
                       )}
                       <div className={styles.meta}>
                         <span className={styles.duration}>
@@ -356,7 +362,7 @@ export default function AudiobooksPage() {
                           </span>
                         )}
                         {isFinished && (
-                          <span className="text-green-600">✓</span>
+                          <CheckCircle2 className="h-4 w-4 text-green-600" />
                         )}
                       </div>
                     </div>
@@ -365,7 +371,11 @@ export default function AudiobooksPage() {
                       className={styles.playButton}
                       onClick={(e) => handlePlayBook(book, e)}
                     >
-                      {isPlaying ? '⏸️' : '▶️'}
+                      {isPlaying ? (
+                        <Pause className="h-5 w-5" />
+                      ) : (
+                        <Play className="h-5 w-5" />
+                      )}
                     </button>
                   </div>
                 )
@@ -376,7 +386,7 @@ export default function AudiobooksPage() {
           {/* Пустое состояние */}
           {!isLoading && filteredBooks.length === 0 && (
             <div className="text-center py-16">
-              <div className="text-6xl mb-4">📖</div>
+              <BookOpen className="mx-auto mb-4 h-14 w-14 text-muted-foreground" />
               <div className="text-lg font-bold">Нет книг</div>
               <div className="text-sm text-muted-foreground mt-2">
                 {filter === 'all'

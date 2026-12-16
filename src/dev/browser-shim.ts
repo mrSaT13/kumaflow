@@ -69,6 +69,7 @@ if (!isElectron && typeof window !== 'undefined') {
     audiobookshelfRequest: () => Promise.resolve({}),
     fetchExternal: () => Promise.resolve({}),
     lastFmScrobble: () => Promise.resolve(null),
+    devSeedCredentials: () => Promise.resolve(null),
 
     // Yandex Music
     yandexMusicAuth: () => Promise.resolve({ success: false }),

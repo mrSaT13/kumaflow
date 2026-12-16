@@ -4,9 +4,16 @@
  * Пусто = доверенная LAN. Все вызовы best-effort с backoff.
  */
 
+import { useBrainStore } from '@/store/brain.store'
+
 export interface BrainConfig {
   baseUrl: string
+  altBaseUrl: string
   token: string
+}
+
+function normalizeBase(url: string | undefined | null): string {
+  return (url ?? '').trim().replace(/\/+$/, '')
 }
 
 function getConfig(): BrainConfig {
@@ -16,16 +23,38 @@ function getConfig(): BrainConfig {
       const parsed = JSON.parse(raw)
       const s = parsed?.state ?? parsed
       return {
-        baseUrl: (s.baseUrl ?? '').trim().replace(/\/$/, ''),
+        baseUrl: normalizeBase(s.baseUrl),
+        altBaseUrl: normalizeBase(s.altBaseUrl),
         token: (s.token ?? '').trim(),
       }
     }
   } catch { /* ignore */ }
-  return { baseUrl: '', token: '' }
+  return { baseUrl: '', altBaseUrl: '', token: '' }
+}
+
+/** Порядок URL для failover: основной, затем резервный (без дублей). */
+function baseUrls(): string[] {
+  const { baseUrl, altBaseUrl } = getConfig()
+  return [...new Set([baseUrl, altBaseUrl].filter(Boolean))]
+}
+
+/**
+ * Рабочий URL становится основным, старый уходит в резерв — переключение
+ * в обе стороны (порт мобильного `promoteBaseUrl`).
+ */
+function promoteBaseUrl(working: string): void {
+  try {
+    const st = useBrainStore.getState()
+    const current = normalizeBase(st.baseUrl)
+    if (!working || working === current) return
+    st.setBaseUrl(working)
+    if (current) st.setAltBaseUrl(current)
+    console.info('[Brain] base URL switched ->', working)
+  } catch { /* ignore */ }
 }
 
 export function isBrainConfigured(): boolean {
-  return getConfig().baseUrl.length > 0
+  return baseUrls().length > 0
 }
 
 function headers(): Record<string, string> {
@@ -85,46 +114,56 @@ export interface BrainRequestOptions {
   timeoutMs?: number
 }
 
-/** fetch с ретраями: 2 повтора, backoff 500/1500мс. 401/403/429 — без ретрая. */
+/** fetch с ретраями: 2 повтора, backoff 500/1500мс. 401/403/429 — без ретрая.
+ *  Сетевая ошибка/таймаут/5xx → пробуем резервный URL (порт мобильного 3.7.84). */
 export async function brainFetch<T>(
   path: string,
   init?: RequestInit,
   opts: BrainRequestOptions = {},
 ): Promise<T | null> {
-  const { baseUrl } = getConfig()
-  if (!baseUrl) return null
+  const list = baseUrls()
+  if (list.length === 0) return null
   // Сервер недавно просил паузу — не создаём ему лишнюю нагрузку.
   if (brainBackoffRemainingMs() > 0) return null
   const retries = opts.retries ?? 2
   const timeoutMs = opts.timeoutMs ?? 60_000
-  const url = `${baseUrl}${path}`
   let lastErr: unknown = null
   for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      const res = await fetch(url, {
-        ...init,
-        headers: { ...headers(), ...(init?.headers as Record<string, string> ?? {}) },
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      if (res.status === 401 || res.status === 403) {
-        console.warn(`[Brain] auth failed ${res.status} for ${path}`)
-        return null
+    for (const base of list) {
+      const url = `${base}${path}`
+      try {
+        const res = await fetch(url, {
+          ...init,
+          headers: { ...headers(), ...(init?.headers as Record<string, string> ?? {}) },
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+        if (res.status === 401 || res.status === 403) {
+          console.warn(`[Brain] auth failed ${res.status} for ${path}`)
+          return null
+        }
+        if (res.status === 429) {
+          noteBrain429(res)
+          console.warn(
+            `[Brain] 429 busy on ${path}, pause ${Math.round(brainBackoffRemainingMs())}ms`,
+          )
+          return null
+        }
+        if (!res.ok) {
+          // 5xx может быть проблемой конкретного узла — пробуем резервный.
+          lastErr = new Error(`HTTP ${res.status}`)
+          if (res.status >= 500) continue
+          return null
+        }
+        noteBrainSuccess()
+        promoteBaseUrl(base)
+        if (res.status === 204) return null
+        return (await res.json()) as T
+      } catch (e) {
+        lastErr = e
+        // сеть/таймаут/DNS — сразу к следующему URL в этом же проходе
       }
-      if (res.status === 429) {
-        noteBrain429(res)
-        console.warn(
-          `[Brain] 429 busy on ${path}, pause ${Math.round(brainBackoffRemainingMs())}ms`,
-        )
-        return null
-      }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      noteBrainSuccess()
-      if (res.status === 204) return null
-      return (await res.json()) as T
-    } catch (e) {
-      lastErr = e
-      if (attempt < retries) await sleep(attempt === 0 ? 500 : 1500)
     }
+    if (attempt < retries) await sleep(attempt === 0 ? 500 : 1500)
   }
   console.warn(`[Brain] request failed ${path}:`, lastErr)
   return null

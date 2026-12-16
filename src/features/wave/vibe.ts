@@ -41,6 +41,8 @@ export interface VibeSettings {
   fxFire: number
   /** 0..1 верхняя середина (скрим/громкий припев) — быстрая огибающая. */
   scream: number
+  /** 4-цветная палитра трека (hex), идёт в шейдер как uC1..uC4. */
+  palette: string[]
 }
 
 export interface VibeOptions {
@@ -66,6 +68,7 @@ const DEFAULT_SETTINGS: VibeSettings = {
   beat: 0,
   fxFire: 0,
   scream: 0,
+  palette: ['#7c3aed', '#a855f7', '#ec4899', '#38bdf8'],
 }
 
 const NUMERIC_KEYS = [
@@ -353,6 +356,7 @@ export function createVibe(container: HTMLElement, options: VibeOptions = {}) {
         height,
         dpr: 1,
         backgroundColor: settings.backgroundColor,
+        palette: settings.palette,
       },
       [offscreen],
     )
@@ -641,6 +645,10 @@ export function createVibe(container: HTMLElement, options: VibeOptions = {}) {
       }
       if (patch.backgroundColor !== undefined) {
         settings.backgroundColor = patch.backgroundColor
+      }
+      if (Array.isArray(patch.palette) && patch.palette.length > 0) {
+        settings.palette = patch.palette.slice(0, 4)
+        base.palette = settings.palette
       }
       // Запоминаем как базу: музыка домножается поверх неё, иначе каждая
       // выборка закрепляла бы добавку и значения разъезжались вверх.

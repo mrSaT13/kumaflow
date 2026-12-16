@@ -29,6 +29,15 @@ import styles from './for-you-page.module.css'
 import { getGenreColor } from '@/utils/genreColors'
 import { InstantMixModal } from '@/app/components/ml/instant-mix-modal'
 import { SongAlchemyModal } from '@/app/components/ml/song-alchemy-modal'
+import { BrainCatalogBlock } from '@/app/components/home/brain-catalog'
+import {
+  clearActiveCatalogCard,
+  fetchBrainCatalog,
+  playBrainCatalogCard,
+  saveActiveCatalogCard,
+  type BrainCatalog,
+  type BrainCatalogCard,
+} from '@/service/brain-catalog'
 import { Card, CardContent, CardHeader, CardTitle } from '@/app/components/ui/card'
 
 interface MLPlaylistCard {
@@ -53,6 +62,10 @@ export default function MLForYouPage() {
   const [llmStatus, setLlmStatus] = useState<string | null>(null) // Статус LLM анализа
   const [isInstantMixOpen, setIsInstantMixOpen] = useState(false)
   const [isAlchemyOpen, setIsAlchemyOpen] = useState(false)
+  // Каталог «Волн» KFB — как в мобильных «Миксах»: те же пресеты, что в hero,
+  // но полной сеткой. Без мозга каталог пуст и блок не рисуется.
+  const [brainCatalog, setBrainCatalog] = useState<BrainCatalog | null>(null)
+  const [catalogBusyId, setCatalogBusyId] = useState<string | null>(null)
   // TODO: AI авто-генерация - временно отключена
   const [aiPlaylistsGenerating, setAiPlaylistsGenerating] = useState(false)
   const [generatedPlaylistTypes, setGeneratedPlaylistTypes] = useState<Set<string>>(() => {
@@ -355,6 +368,55 @@ export default function MLForYouPage() {
   console.log(`[ForYouPage] Novelty factor: ${mlPlaylistSettings?.noveltyFactor}`)
   
   const { settings } = useExternalApi()
+
+  // Каталог «Волн» KFB: как в мобильных «Миксах» — полная сетка пресетов.
+  useEffect(() => {
+    let alive = true
+    void fetchBrainCatalog()
+      .then((cat) => {
+        if (alive && cat) setBrainCatalog(cat)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const handleCatalogCardPlay = async (card: BrainCatalogCard) => {
+    if (catalogBusyId) return
+    setCatalogBusyId(card.id)
+    try {
+      clearActiveCatalogCard()
+      const res = await playBrainCatalogCard(card)
+      if (res && res.tracks.length > 0) {
+        const loaded = await Promise.all(
+          res.tracks.map((t) =>
+            subsonic.songs
+              .getSong(t.external_id || t.track_id)
+              .catch(() => null),
+          ),
+        )
+        const songs = loaded.filter((s): s is ISong => !!s)
+        if (songs.length > 0) {
+          const name = String(
+            card.play.body.playlist_name || `Волна ${card.title}`,
+          )
+          setSongList(songs, 0, false, undefined, name)
+          saveActiveCatalogCard(card)
+          toast.success(`Волна «${card.title}»: ${songs.length} треков`, {
+            type: 'success',
+          })
+          return
+        }
+      }
+      toast.error(`Не удалось запустить «${card.title}»`)
+    } catch (error) {
+      console.error('[ForYouPage] catalog card failed:', error)
+      toast.error(`Ошибка запуска «${card.title}»`)
+    } finally {
+      setCatalogBusyId(null)
+    }
+  }
 
   // Activity Mixer - Миксы для занятий (11 типов, без дублей с Mood)
   const activityMixers = [
@@ -1912,6 +1974,17 @@ ${context.contextInfo ? `КОНТЕКСТ: ${context.contextInfo}` : ''}
           Открытия
         </button>
       </div>
+
+      {/* Волны KFB — полная сетка каталога, как в мобильных «Миксах» */}
+      {activeTab === 'for-you' &&
+        brainCatalog &&
+        (brainCatalog.sections?.length ?? 0) > 0 && (
+          <BrainCatalogBlock
+            catalog={brainCatalog}
+            busyId={catalogBusyId}
+            onPlay={handleCatalogCardPlay}
+          />
+        )}
 
       {/* Сетка плейлистов */}
       {llmStatus && (

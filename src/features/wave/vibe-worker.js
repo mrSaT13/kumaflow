@@ -41,6 +41,10 @@ uniform float uEnergy;       // 0..1 средний уровень трека
 uniform float uBeat;         // 0..1 бас, быстрая огибающая (удар)
 uniform float uScream;       // 0..1 верхняя середина, быстрая огибающая (скрим/припев)
 uniform float uFxFire;       // 0..1 слой огня для жёстких жанров (языки+угли)
+uniform vec3  uC1;           // 4-цветная палитра трека (обложка/жанр/хеш)
+uniform vec3  uC2;
+uniform vec3  uC3;
+uniform vec3  uC4;
 
 /* --- simplex noise 2D (Ashima Arts / Stefan Gustavson, MIT) --- */
 vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
@@ -98,7 +102,9 @@ void main() {
   // к центру (иначе получается танцующий крест из спиц).
   vec2 drift = vec2(sin(t * 0.11) + sin(t * 0.043 + 1.7),
                     cos(t * 0.13) + cos(t * 0.051 + 0.6)) * 0.035;
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y) - drift;
+  // Канвас вылезает за карточку на 18% (overscan): координаты делим на 1.36,
+  // чтобы пятно осталось прежнего размера, а лучи/языки могли уйти за рамку.
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / (min(uRes.x, uRes.y) * 0.735) - drift;
   // Широкую карточку заливаем шире: пятно эллипсом, бока не пустые.
   uv.x *= 0.85;
   // Течение поля — константа: это эмбиент, музыка его не гонит.
@@ -151,12 +157,12 @@ void main() {
   // v3.1: пятно меньше (0.66→0.55) — было заливкой на всю карточку,
   // лучи живут вокруг него, а не тонут внутри.
   float edge = 0.55 * mix(0.82, 1.20, uSoftness)
-    + rays * uRays * (0.35 + 0.65 * star) * (1.0 + uBeat * 0.55 + uScream * 0.3 + eCl * 0.35);
+    + rays * uRays * (0.45 + 0.85 * star) * (1.0 + uBeat * 0.55 + uScream * 0.3 + eCl * 0.35);
   // ОГОНЬ (рок/метал): языки пламени вверх + рваный край. Только когда
   // uFxFire > 0, для остальных жанров этот слой спит и ничего не стоит.
   float upness = clamp(uv.y / max(length(uv), 1e-4), 0.0, 1.0);
   float flick = 0.6 + 0.4 * snoise(vec2(t * 2.5, length(uv) * 7.0 - t * 3.5));
-  edge += uFxFire * upness * upness * (0.06 + 0.16 * flick) * (0.6 + 0.6 * eCl);
+  edge += uFxFire * upness * upness * (0.08 + 0.22 * flick) * (0.6 + 0.6 * eCl);
 
   float mask = 1.0 - smoothstep(edge * 0.30, edge * 0.95, r);
   mask = pow(clamp(mask, 0.0, 1.0), 1.1);
@@ -176,26 +182,22 @@ void main() {
   float f = n3;
   float f2 = marble;
 
-  /* Палитра как у Яндекса: тема + белые hotspots по интенсивности поля.
-     Разброс оттенков от самого поля — пятна рядом, а не монохром. */
-  vec3 base = hue2rgb(fract(0.895 + uHue + f * 0.12));
-  vec3 deep = hue2rgb(fract(0.955 + uHue + f * 0.10));
-  // Третий цвет: акцент между базой и белым — пятна из трёх оттенков,
-  // а не двух (просьба «3 цвета, а не два»).
-  vec3 accent = hue2rgb(fract(0.925 + uHue + f2 * 0.10));
-
-  // v3.1: душим кислоту — палитра hue2rgb идёт в полной насыщенности,
-  // а жёлто-зелёный на светлом фоне бьёт по глазам. 18% к нейтрали:
-  // характер остаётся, неон уходит.
+  /* 4-цветная палитра трека (порт мобильного шейдера vibe_wave.frag):
+     цвета не отдельные пятна поверх анимации, а само поле — base/deep/
+     accent/белый собираются из четырёх живых цветов обложки/жанра/хеша. */
   vec3 lumW = vec3(0.2126, 0.7152, 0.0722);
-  base = mix(vec3(dot(base, lumW)), base, 0.82);
-  deep = mix(vec3(dot(deep, lumW)), deep, 0.82);
-  accent = mix(vec3(dot(accent, lumW)), accent, 0.82);
+  vec3 p1 = mix(vec3(dot(uC1, lumW)), uC1, 0.82);
+  vec3 p2 = mix(vec3(dot(uC2, lumW)), uC2, 0.82);
+  vec3 p3 = mix(vec3(dot(uC3, lumW)), uC3, 0.82);
+  vec3 p4 = mix(vec3(dot(uC4, lumW)), uC4, 0.82);
+  vec3 base = mix(p1, p2, smoothstep(-0.65, 0.65, f));
+  vec3 deep = mix(p2, p3, smoothstep(-0.45, 0.65, f2));
+  vec3 accent = mix(p3, p4, smoothstep(-0.25, 0.75, f));
 
   vec3 col = mix(deep * 0.6, base, smoothstep(-0.55, 0.65, f));
   col = mix(col, accent, smoothstep(0.05, 0.55, f2) * 0.55);
   // v3.1: порог белого поднят (0.45→0.55) — на скримах белый кипел на пол-экрана.
-  col = mix(col, vec3(1.03, 0.99, 0.94), smoothstep(0.55, 0.92, f2));
+  col = mix(col, mix(p4, vec3(1.03, 0.99, 0.94), 0.55), smoothstep(0.55, 0.92, f2));
   // Внутренний просвечивающий слой — глубина объёма, не плоская картинка.
   col += base * (1.0 - smoothstep(0.0, 0.5, abs(f))) * 0.08;
   // Радиальный glow: центр ярче, мягкое затухание к краям.
@@ -298,7 +300,9 @@ void main() {
 
   // Лучи светят и за краем пятна: тянем за ними альфу.
   float glowA = clamp(beamSum * 0.22, 0.0, 0.5);
-  float a = clamp((mask + glowA) * uIntensity * 0.96, 0.0, 1.0);
+  // border множим на ВЕСЬ альфа-канал (mask + glowA), иначе лучи обрезались
+  // ровной линией на границе канваса/секции.
+  float a = clamp((mask + glowA) * border * uIntensity * 0.96, 0.0, 1.0);
 
   /* premultiplied alpha — фон подмешивает сам браузер */
   gl_FragColor = vec4(col * a, a);
@@ -315,7 +319,7 @@ let lost = false;
 
 /** Ревизия шейдера: уходит в консоль при старте воркера, чтобы на проде
     было видно, какая версия реально крутится (а не закэшированная). */
-const VIBE_SHADER_REV = 27;
+const VIBE_SHADER_REV = 31;
 
 let time = 0;
 let lastTs = 0;
@@ -337,6 +341,12 @@ const state = {
   scream: 0,     // 0..1 верхняя середина быстрой огибающей
   fxFire: 0,     // 0..1 слой огня для жёстких жанров
   backgroundColor: [1, 1, 1],
+  palette: [
+    [0.49, 0.37, 0.99],
+    [0.66, 0.33, 0.97],
+    [0.93, 0.28, 0.6],
+    [0.22, 0.74, 0.97],
+  ],
   targetFps: 30,
 };
 
@@ -365,12 +375,27 @@ function hexToRgb(hex) {
   ];
 }
 
+function parsePalette(raw) {
+  if (!Array.isArray(raw)) return null
+  const out = []
+  for (const item of raw) {
+    if (Array.isArray(item) && item.length >= 3) {
+      out.push(item.slice(0, 3).map((v) => (v > 1 ? v / 255 : Number(v) || 0)))
+    } else if (typeof item === "string") {
+      out.push(hexToRgb(item))
+    }
+  }
+  return out.length ? out : null
+}
+
 function init(msg) {
   canvas = msg.canvas;
   state.width = Math.max(1, msg.width | 0);
   state.height = Math.max(1, msg.height | 0);
   state.dpr = msg.dpr || 1;
   state.backgroundColor = hexToRgb(msg.backgroundColor);
+  const initPalette = parsePalette(msg.palette);
+  if (initPalette) state.palette = initPalette;
 
   gl = canvas.getContext("webgl2", { alpha: true, antialias: true, premultipliedAlpha: true, depth: false }) ||
        canvas.getContext("webgl",  { alpha: true, antialias: true, premultipliedAlpha: true, depth: false });
@@ -432,6 +457,10 @@ function buildProgram() {
   loc.uBeat = gl.getUniformLocation(program, "uBeat");
   loc.uScream = gl.getUniformLocation(program, "uScream");
   loc.uFxFire = gl.getUniformLocation(program, "uFxFire");
+  loc.uC1 = gl.getUniformLocation(program, "uC1");
+  loc.uC2 = gl.getUniformLocation(program, "uC2");
+  loc.uC3 = gl.getUniformLocation(program, "uC3");
+  loc.uC4 = gl.getUniformLocation(program, "uC4");
 
   gl.viewport(0, 0, state.width * state.dpr, state.height * state.dpr);
   gl.enable(gl.BLEND);
@@ -494,6 +523,13 @@ function draw(ts) {
   gl.uniform1f(loc.uBeat, state.beat);
   gl.uniform1f(loc.uScream, state.scream);
   gl.uniform1f(loc.uFxFire, state.fxFire);
+  if (state.palette.length > 0) {
+    for (let i = 0; i < 4; i++) {
+      const c = state.palette[Math.min(i, state.palette.length - 1)]
+      const locC = loc[`uC${i + 1}`]
+      if (locC) gl.uniform3fv(locC, c)
+    }
+  }
 
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT);
@@ -519,6 +555,14 @@ function setSettings(p = {}) {
     state.backgroundColor = Array.isArray(p.backgroundColor) && p.backgroundColor.length === 3
       ? p.backgroundColor.map((v) => (v > 1 ? v / 255 : v))
       : hexToRgb(p.backgroundColor);
+  }
+  if (p.palette !== undefined) {
+    const pal = parsePalette(p.palette);
+    if (pal) {
+      // Добиваем до 4 цветов, как в мобильном шейдере.
+      while (pal.length < 4) pal.push(pal[pal.length - 1]);
+      state.palette = pal.slice(0, 4);
+    }
   }
   /* Оттенок: принимаем и hueOffset (наш ключ из set()), и hue/collectionHue
    (протокол Яндекс.Музыки). В оригинале читались только вторые два, из-за

@@ -521,6 +521,23 @@ if (!instanceLock) {
       })
     })
 
+    // Dev-логин без ввода пароля: в установленном плеере креды Subsonic уже
+    // лежат в remote-control-config.json (AES). В дев-сборке origin другой
+    // (localhost вместо file://), поэтому localStorage пустой — поднимаем
+    // сессию из этого файла. В прод-сборке канал не регистрируется.
+    if (!app.isPackaged) {
+      ipcMain.handle('dev:seed-credentials', async () => {
+        try {
+          const { loadSubsonicCredentials } = await import(
+            '../../src/service/remote-server'
+          )
+          return (await loadSubsonicCredentials()) ?? null
+        } catch {
+          return null
+        }
+      })
+    }
+
     // Шифрование секретов в localStorage системным ключом (DPAPI/Keychain).
     // Renderer сам решает, что шифровать; ключ наружу не отдаём.
     ipcMain.handle('secure-store:available', () => {

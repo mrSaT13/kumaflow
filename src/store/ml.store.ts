@@ -8,7 +8,7 @@ import { moodDriftDetector } from '@/service/mood-drift-detector'
 import { myWaveDiscoveryTracker } from '@/service/mywave-discoveries'
 import { trackScorer } from '@/service/track-scorer'
 import { usePlayerStore, selectCurrentSong } from '@/store/player.store'
-import { queueBrainEvent } from '@/service/brain-events'
+import { isNonMusicTrack, queueBrainEvent } from '@/service/brain-events'
 
 export interface TrackRating {
   songId: string
@@ -111,6 +111,8 @@ export const useMLStore = createWithEqualityFn<MLStore>()(
           profile: defaultProfile,
 
           rateSong: async (songId, like, songInfo) => {
+            // Книги и подкасты не попадают в ML-профиль и синк вкусов в мозг
+            if (isNonMusicTrack(songId)) return
             // Сначала синхронное обновление state
             set((state) => {
               const existingRating = state.ratings[songId]

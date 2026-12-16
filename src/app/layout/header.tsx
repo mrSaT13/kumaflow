@@ -1,4 +1,5 @@
 import { NavigationButtons } from '@/app/components/header/navigation-buttons'
+import { NotificationsBell } from '@/app/components/header/notifications-bell'
 import { HeaderSongInfo } from '@/app/components/header-song'
 import { SettingsButton } from '@/app/components/settings/header-button'
 import { UserAvatar } from '@/app/components/user-avatar-new'
@@ -24,6 +25,7 @@ export function Header() {
       </div>
       <HeaderSongInfo />
       <div className="flex justify-end items-center gap-2">
+        <NotificationsBell />
         <UserAvatar size={32} className="pointer-events-auto" />
         
         {/* 🆕 Кнопка перезагрузки */}
